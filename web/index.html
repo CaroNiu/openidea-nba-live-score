@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>NBA Live Score</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <nav class="tabs">
+      <button class="tab on" data-tab="scores">比分</button>
+      <button class="tab" data-tab="live">直播</button>
+    </nav>
+    <span id="status" class="status"></span>
+  </header>
+
+  <section id="scores" class="panel on">
+    <div class="toolbar">
+      <button id="prev" title="前一天">◀</button>
+      <button id="today">今天</button>
+      <button id="next" title="后一天">▶</button>
+      <span id="dateLabel" class="muted"></span>
+      <span class="grow"></span>
+      <label class="opt" title="关注球队开赛 / 关键分 / 完赛时发 IDE 通知"><input type="checkbox" id="notify">通知</label>
+      <label class="opt" title="每 30 秒刷新比分"><input type="checkbox" id="auto">自动刷新</label>
+      <button id="refresh">刷新</button>
+    </div>
+    <div id="games"></div>
+  </section>
+
+  <section id="live" class="panel">
+    <div class="toolbar">
+      <button id="back">◀ 比分</button>
+      <span id="liveTitle" class="live-title"></span>
+      <span class="grow"></span>
+      <button id="boxBtn" class="toggle">技术统计</button>
+      <button id="danmuBtn" class="toggle">弹幕</button>
+    </div>
+    <div class="split">
+      <div id="box" class="pane hidden"></div>
+      <div id="plays" class="pane"></div>
+      <div id="danmu" class="pane hidden"></div>
+    </div>
+  </section>
+
+  <script src="./app.js"></script>
+</body>
+</html>

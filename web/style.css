@@ -1,0 +1,67 @@
+/* 颜色全部取宿主注入的 IDE 主题变量，明暗主题自动跟随 */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex; flex-direction: column;
+  font-family: var(--openidea-font-ui, system-ui, sans-serif);
+  font-size: var(--openidea-font-size, 13px);
+  color: var(--openidea-fg, #ccc);
+}
+button {
+  font: inherit; color: inherit;
+  background: var(--openidea-bg-input, transparent);
+  border: 1px solid var(--openidea-border, #444);
+  border-radius: 4px; padding: 2px 8px; cursor: pointer;
+}
+button:hover { background: var(--openidea-bg-hover, rgba(255, 255, 255, .06)); }
+button.on { color: var(--openidea-fg-on-accent, #fff); background: var(--openidea-accent, #3871e1); border-color: transparent; }
+.muted { color: var(--openidea-fg-muted, #888); }
+.grow { flex: 1; }
+
+.topbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--openidea-border, #333); }
+.tabs { display: flex; gap: 4px; }
+.status { font-size: .9em; color: var(--openidea-fg-muted, #888); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.err { color: var(--openidea-danger, #e5534b); }
+
+.panel { display: none; flex: 1; min-height: 0; flex-direction: column; }
+.panel.on { display: flex; }
+.toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+.opt { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+#games, .pane { overflow: auto; flex: 1; min-height: 0; }
+
+.game { border: 1px solid var(--openidea-border, #333); border-radius: 6px; margin: 6px 10px; padding: 6px 10px; }
+.game .meta { font-size: .85em; color: var(--openidea-fg-muted, #888); display: flex; justify-content: space-between; }
+.game .meta .live { color: var(--openidea-danger, #e5534b); font-weight: 600; }
+.row { display: grid; grid-template-columns: 34px 1fr 22px 48px; align-items: center; gap: 6px; padding: 2px 0; }
+.row .abbr { font-size: .8em; font-weight: 700; text-align: center; border-radius: 3px; padding: 1px 0; background: var(--openidea-bg-selected, rgba(255,255,255,.08)); }
+.row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .score { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.star { border: 0; background: none; color: var(--openidea-fg-muted, #888); padding: 0; font-size: 15px; line-height: 1; }
+.star.on { color: var(--openidea-warning, #d29922); }
+.actions { display: flex; gap: 6px; margin-top: 4px; }
+.actions button { font-size: .85em; }
+
+.live-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split { display: flex; flex: 1; min-height: 0; }
+.pane.hidden { display: none; }
+#plays, #danmu { padding: 4px 0; }
+.play, .danmu { padding: 3px 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.play .t, .danmu .t { color: var(--openidea-fg-muted, #888); margin-right: 6px; font-variant-numeric: tabular-nums; }
+.play .t { display: inline-block; min-width: 34px; }
+.danmu .u { color: var(--openidea-fg-muted, #888); margin-right: 6px; }
+.play.score { background: var(--openidea-bg-selected, rgba(255,255,255,.08)); font-weight: 600; border-left: 2px solid var(--openidea-accent, #3871e1); }
+.play.period { text-align: center; color: var(--openidea-link, #6ca0f6); font-weight: 600; padding: 8px 0 4px; }
+#danmu { border-left: 1px solid var(--openidea-border, #333); flex: 0 0 45%; }
+#box { padding: 0 10px 10px; }
+#box h4 { margin: 10px 0 4px; font-size: 1em; }
+table.stats { width: 100%; border-collapse: collapse; font-size: .8em; font-variant-numeric: tabular-nums; }
+table.stats th, table.stats td { padding: 2px 4px; text-align: right; border-bottom: 1px solid var(--openidea-border, #333); white-space: nowrap; }
+table.stats th:first-child, table.stats td:first-child { text-align: left; }
+table.stats tr.total td { font-weight: 700; border-top: 2px solid var(--openidea-border, #333); }
+.badge { color: var(--openidea-link, #6ca0f6); margin-right: 3px; }
+.score-line { text-align: center; margin: 8px 0 4px; }
+.score-line .s { font-size: 1.9em; font-weight: 700; font-variant-numeric: tabular-nums; margin: 0 10px; }
+.score-line .win { color: var(--openidea-link, #6ca0f6); }
+.qrow { display: flex; justify-content: center; gap: 10px; font-size: .85em; color: var(--openidea-fg-muted, #888); flex-wrap: wrap; }
+.empty { padding: 40px 16px; text-align: center; color: var(--openidea-fg-muted, #888); }

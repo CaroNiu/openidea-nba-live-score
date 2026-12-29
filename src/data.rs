@@ -1,0 +1,833 @@
+//! 数据层：日期/时区换算、HTTP、直播吧与新浪接口解析。
+//!
+//! 不持有 IDE 状态；解析与日期函数可用 `cargo test` 离线验证。
+//! 约定沿用 JetBrains 版插件：比分按**美东日期**查询，直播吧/新浪的日期是**北京时间**。
+
+use openidea_plugin::Error;
+use openidea_plugin::HttpRequest;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const ZB: &str = "https://www.zhibo8.com/";
+const SINA: &str = "https://sports.sina.com.cn/";
+/// 文字直播间的静态缓存域名（页面 JS 下发，双活互为容错）
+const LIVE_HOSTS: [&str; 2] = ["dingshi145.qiumibao.com", "dingshi4pc.qiumibao.com"];
+
+/// 中文队名别名 → 标准队名（各数据源写法不一）
+const ALIASES: &[(&str, &str)] = &[
+    ("快艇", "快船"),
+    ("小牛", "独行侠"),
+    ("遛马", "步行者"),
+    ("灰狼", "森林狼"),
+    ("木狼", "森林狼"),
+    ("暴龙", "猛龙"),
+    ("拓荒者", "开拓者"),
+    ("巫师", "奇才"),
+];
+
+/// 30 队：缩写 ↔ 标准中文队名
+pub const TEAMS: &[(&str, &str)] = &[
+    ("ATL", "老鹰"), ("BOS", "凯尔特人"), ("BKN", "篮网"), ("CHA", "黄蜂"), ("CHI", "公牛"),
+    ("CLE", "骑士"), ("DAL", "独行侠"), ("DEN", "掘金"), ("DET", "活塞"), ("GSW", "勇士"),
+    ("HOU", "火箭"), ("IND", "步行者"), ("LAC", "快船"), ("LAL", "湖人"), ("MEM", "灰熊"),
+    ("MIA", "热火"), ("MIL", "雄鹿"), ("MIN", "森林狼"), ("NOP", "鹈鹕"), ("NYK", "尼克斯"),
+    ("OKC", "雷霆"), ("ORL", "魔术"), ("PHI", "76人"), ("PHX", "太阳"), ("POR", "开拓者"),
+    ("SAC", "国王"), ("SAS", "马刺"), ("TOR", "猛龙"), ("UTA", "爵士"), ("WAS", "奇才"),
+];
+
+pub fn normalize(name: &str) -> String {
+    ALIASES.iter().find(|(a, _)| *a == name).map(|(_, s)| *s).unwrap_or(name).to_string()
+}
+
+/// 标准中文队名 → 缩写；不是 NBA 球队返回空串
+pub fn abbr(name: &str) -> &'static str {
+    TEAMS.iter().find(|(_, n)| *n == name).map(|(a, _)| *a).unwrap_or("")
+}
+
+// ---------------- 日期与时间 ----------------
+
+/// 公历日期 → 自 1970-01-01 的天数
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// 自 1970-01-01 的天数 → (年, 月, 日)
+pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + i64::from(m <= 2), m, d)
+}
+
+pub fn ymd(days: i64) -> String {
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 某年 m 月的第 n 个周日（返回自 1970-01-01 的天数）；1970-01-01 是周四
+fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
+    let first = days_from_civil(y, m, 1);
+    let weekday = (first + 4).rem_euclid(7); // 0 = 周日
+    first + (7 - weekday) % 7 + 7 * (n - 1)
+}
+
+/// 美东时间与 UTC 的偏移（秒）。美国夏令时：3 月第二个周日 ～ 11 月第一个周日。
+/// 只按日期判断（切换当天差一小时，不影响「比赛属于哪个美东日期」）
+pub fn eastern_offset_secs(unix: i64) -> i64 {
+    let (y, _, _) = civil_from_days(unix.div_euclid(86400));
+    let day = unix.div_euclid(86400);
+    if day >= nth_sunday(y, 3, 2) && day < nth_sunday(y, 11, 1) { -4 * 3600 } else { -5 * 3600 }
+}
+
+/// 一个时刻所属的美东日期
+pub fn eastern_days(unix: i64) -> i64 {
+    (unix + eastern_offset_secs(unix)).div_euclid(86400)
+}
+
+/// 北京时间文本 → Unix 时刻；"2026-12-26 09:00" 或日期+时间分开传入
+pub fn beijing_unix(date: &str, time: &str) -> Option<i64> {
+    let dp: Vec<&str> = date.split('-').collect();
+    let tp: Vec<&str> = time.split(':').collect();
+    if dp.len() < 3 || tp.len() < 2 {
+        return None;
+    }
+    let (y, m, d): (i64, i64, i64) = (dp[0].parse().ok()?, dp[1].parse().ok()?, dp[2].parse().ok()?);
+    let (h, mi): (i64, i64) = (tp[0].parse().ok()?, tp[1].parse().ok()?);
+    Some(days_from_civil(y, m, d) * 86400 + h * 3600 + mi * 60 - 8 * 3600)
+}
+
+/// 用户本地某个日期 → 对应的美东日期。
+/// 本地日期的零点换算到美东后所在的日期（本地午夜时美东还是前一天）。
+/// `tz_min`：本地相对 UTC 的偏移分钟（东八区 480）
+pub fn eastern_date_of_local(local_days: i64, tz_min: i32) -> i64 {
+    eastern_days(local_days * 86400 - i64::from(tz_min) * 60)
+}
+
+/// Unix 时刻 → 用户本地 "HH:mm"
+pub fn local_hm(unix: i64, tz_min: i32) -> String {
+    let secs = (unix + i64::from(tz_min) * 60).rem_euclid(86400);
+    format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
+}
+
+fn cn_num(q: u32) -> String {
+    match q {
+        1 => "一".into(),
+        2 => "二".into(),
+        3 => "三".into(),
+        4 => "四".into(),
+        n => n.to_string(),
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+// ---------------- HTTP ----------------
+
+/// GET 并返回正文；非 200 视为失败
+pub fn get(url: &str, referer: &str) -> Result<String, Error> {
+    let res = openidea_plugin::host::fetch(&HttpRequest {
+        method: "GET".into(),
+        url: url.into(),
+        headers: vec![
+            ("User-Agent".into(), UA.into()),
+            ("Referer".into(), referer.into()),
+            ("Accept".into(), "*/*".into()),
+        ],
+        body: None,
+        timeout_ms: Some(6000),
+    })?;
+    if res.status != 200 {
+        return Err(Error::Failed(format!("HTTP {}", res.status)));
+    }
+    Ok(String::from_utf8_lossy(&res.body).into_owned())
+}
+
+fn get_json(url: &str, referer: &str) -> Result<Value, Error> {
+    serde_json::from_str(&get(url, referer)?).map_err(|e| Error::Failed(format!("响应不是合法 JSON（{e}）")))
+}
+
+/// 取标量字段的文本：各接口同一字段时而是字符串、时而是数字（如新浪的 quarter），null 返回空串
+fn s(v: &Value, k: &str) -> String {
+    let v = &v[k];
+    match v {
+        Value::String(x) => x.trim().to_string(),
+        Value::Number(x) => x.to_string(),
+        Value::Bool(x) => x.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn n(v: &Value, k: &str) -> u32 {
+    s(v, k).parse().unwrap_or(0)
+}
+
+// ---------------- 比赛模型 ----------------
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Game {
+    /// 新浪 mid（比分骨架来自新浪）
+    pub id: String,
+    /// 直播吧 saishi_id（文字直播 / 弹幕 / 技术统计都用它）
+    pub zid: String,
+    /// 比赛所属的美东日期 yyyy-MM-dd
+    pub et: String,
+    /// 开球的北京日期 yyyy-MM-dd（弹幕文件按它归档）
+    pub bj: String,
+    /// scheduled / in_progress / finished
+    pub status: String,
+    /// 展示用节次：「第三节」「中场」「完赛」；未开赛为空
+    pub period: String,
+    /// 节次数字：1-4 常规节，5 加时，0 未知
+    pub q: u32,
+    pub clock: String,
+    pub home: String,
+    pub away: String,
+    pub habbr: String,
+    pub aabbr: String,
+    pub home_score: u32,
+    pub away_score: u32,
+    /// 用户本地开球时刻 HH:mm
+    pub start: String,
+    pub source: String,
+    #[serde(skip)]
+    pub unix: i64,
+}
+
+fn finish(mut g: Game, tz_min: i32) -> Game {
+    g.start = local_hm(g.unix, tz_min);
+    g
+}
+
+// ---------------- 新浪赛程（比分骨架） ----------------
+
+/// 剥掉 JSONP 外壳（`try{dayCallback({...});}catch(e){};`）并解析
+pub fn parse_jsonp(body: &str) -> Option<Value> {
+    // 外壳形如 `try{dayCallback({...});}catch(e){};`：第一个 `{` 属于 try 块，所以要跳到第一个 `(` 之后，
+    // 再按括号深度找到 JSON 的结尾（忽略字符串里的花括号）
+    let open = body[body.find('(')?..].find('{')? + body.find('(')?;
+    let mut depth = 0usize;
+    let (mut in_str, mut escaped) = (false, false);
+    for (i, ch) in body[open..].char_indices() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return serde_json::from_str(&body[open..open + i + ch.len_utf8()]).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn parse_sina(body: &str) -> Vec<Game> {
+    let root = match parse_jsonp(body) {
+        Some(v) => v,
+        None => return vec![],
+    };
+    root["result"]["data"]["matchs"]
+        .as_array()
+        .map(|a| a.iter().filter_map(sina_game).collect())
+        .unwrap_or_default()
+}
+
+fn sina_game(m: &Value) -> Option<Game> {
+    let id = s(m, "mid");
+    if id.is_empty() {
+        return None;
+    }
+    let unix = beijing_unix(&s(m, "date"), &s(m, "time"))?;
+    let home = normalize(&s(&m["home"], "name"));
+    let away = normalize(&s(&m["away"], "name"));
+    let (status, period, clock, q) = match s(m, "status").as_str() {
+        "inprogress" => {
+            let q = n(m, "quarter");
+            let p = if q > 4 { format!("加时{}", q - 4) } else { format!("第{}节", cn_num(q)) };
+            ("in_progress", p, s(m, "clock"), q)
+        }
+        "halftime" => ("in_progress", "中场".to_string(), String::new(), 0),
+        "closed" => ("finished", "完赛".to_string(), String::new(), 0),
+        _ => ("scheduled", String::new(), String::new(), 0),
+    };
+    Some(Game {
+        id,
+        et: ymd(eastern_days(unix)),
+        bj: s(m, "date"),
+        status: status.into(),
+        period,
+        q,
+        clock,
+        home: home.clone(),
+        away: away.clone(),
+        habbr: abbr(&home).into(),
+        aabbr: abbr(&away).into(),
+        home_score: n(&m["home"], "score"),
+        away_score: n(&m["away"], "score"),
+        source: "sina".into(),
+        unix,
+        ..Default::default()
+    })
+}
+
+fn sina_games(d0: &str, d1: &str) -> Result<Vec<Game>, Error> {
+    let mut games = Vec::new();
+    for d in [d0, d1] {
+        let url = format!("https://slamdunk.sports.sina.com.cn/api?p=radar&s=schedule&a=day&date={d}&callback=dayCallback");
+        games.extend(parse_sina(&get(&url, SINA)?));
+    }
+    Ok(games)
+}
+
+// ---------------- 直播吧比分列表（已开赛的比赛） ----------------
+
+pub fn parse_bifen(body: &str) -> Vec<Game> {
+    let root: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => return vec![],
+    };
+    root["list"].as_array().map(|a| a.iter().filter_map(bifen_game).collect()).unwrap_or_default()
+}
+
+fn bifen_game(g: &Value) -> Option<Game> {
+    if s(g, "type") != "basketball" || s(g, "leagueid") != "924" {
+        return None;
+    }
+    let zid = s(g, "id");
+    let home = normalize(&s(g, "home_team"));
+    let away = normalize(&s(g, "visit_team"));
+    if zid.is_empty() || (abbr(&home).is_empty() && abbr(&away).is_empty()) {
+        return None;
+    }
+    let (date, time) = {
+        let start = s(g, "start");
+        (start.get(..10).unwrap_or("").to_string(), start.get(11..16).unwrap_or("").to_string())
+    };
+    let unix = beijing_unix(&date, &time)?;
+    let pc: Vec<String> = s(g, "period_cn").split('\n').map(|x| x.trim().to_string()).collect();
+    let first = pc.first().cloned().unwrap_or_default();
+    // 节次数字：pid「第N节」直接取；加时记 5
+    let q = first.split(['第', '节']).nth(1).and_then(|x| x.parse().ok())
+        .unwrap_or(if first.contains("加时") { 5 } else { 0 });
+    let (status, period, clock) = match s(g, "state").as_str() {
+        "2" => ("in_progress", first, pc.get(1).cloned().unwrap_or_default()),
+        "3" => ("finished", "完赛".to_string(), String::new()),
+        _ => ("scheduled", String::new(), String::new()),
+    };
+    Some(Game {
+        zid,
+        et: ymd(eastern_days(unix)),
+        bj: date,
+        status: status.into(),
+        period,
+        q,
+        clock,
+        habbr: abbr(&home).into(),
+        aabbr: abbr(&away).into(),
+        home,
+        away,
+        home_score: n(g, "home_score"),
+        away_score: n(g, "visit_score"),
+        source: "zhibo8".into(),
+        unix,
+        ..Default::default()
+    })
+}
+
+fn bifen_games(d0: &str, d1: &str) -> Result<Vec<Game>, Error> {
+    let mut games = Vec::new();
+    for d in [d0, d1] {
+        let url = format!("https://bifen.qiumibao.com/json/{d}/list.htm");
+        games.extend(parse_bifen(&get(&url, ZB)?));
+    }
+    Ok(games)
+}
+
+/// 美东日期 `et_days` 的比赛：以新浪为骨架（含未开赛），用直播吧的同场比赛覆盖比分并补上直播吧 id。
+/// 新浪失败时退回只用直播吧（只有已开赛的）；两边都失败才报错。
+pub fn scoreboard(et_days: i64, tz_min: i32) -> Result<Vec<Game>, Error> {
+    let (d0, d1) = (ymd(et_days), ymd(et_days + 1));
+    let et = d0.as_str();
+    let sina = sina_games(&d0, &d1).map(|gs| gs.into_iter().filter(|g| g.et == et).collect::<Vec<_>>());
+    let zb = bifen_games(&d0, &d1).map(|gs| gs.into_iter().filter(|g| g.et == et).collect::<Vec<_>>());
+
+    let mut games = match (sina, zb) {
+        (Ok(mut games), Ok(z)) => {
+            for g in &mut games {
+                if let Some(zg) = z.iter().find(|zg| zg.home == g.home && zg.away == g.away) {
+                    g.zid = zg.zid.clone();
+                    g.status = zg.status.clone();
+                    g.period = zg.period.clone();
+                    g.clock = zg.clock.clone();
+                    g.home_score = zg.home_score;
+                    g.away_score = zg.away_score;
+                    g.source = "zhibo8".into();
+                }
+            }
+            games
+        }
+        (Err(_), Ok(z)) => z,
+        (Ok(games), Err(_)) => games,
+        (Err(_), Err(e)) => return Err(e),
+    };
+    games.sort_by_key(|g| g.unix);
+    Ok(games.into_iter().map(|g| finish(g, tz_min)).collect())
+}
+
+/// 轮询用：只要比分和状态，走新浪（响应小）；新浪不可用时退回直播吧列表
+pub fn followed_board(et_days: i64, tz_min: i32) -> Result<Vec<Game>, Error> {
+    let (d0, d1) = (ymd(et_days), ymd(et_days + 1));
+    let games = match sina_games(&d0, &d1) {
+        Ok(games) => games,
+        Err(e) => bifen_games(&d0, &d1).map_err(|_| e)?,
+    };
+    Ok(games.into_iter().filter(|g| g.et == d0).map(|g| finish(g, tz_min)).collect())
+}
+
+/// 按美东日期 + 两队队名找直播吧 id（比分骨架来自新浪、直播吧又没覆盖到时用）
+pub fn find_zid(et_days: i64, home: &str, away: &str) -> Result<Option<String>, Error> {
+    let zb = bifen_games(&ymd(et_days), &ymd(et_days + 1))?;
+    Ok(zb.into_iter().find(|g| g.home == home && g.away == away).map(|g| g.zid))
+}
+
+// ---------------- 文字直播（直播吧 dingshi） ----------------
+
+#[derive(Serialize, Debug, Default)]
+pub struct Play {
+    pub text: String,
+    /// 用户本地时刻 HH:mm
+    pub time: String,
+    pub period: String,
+    pub hs: u32,
+    pub vs: u32,
+    /// 比分相对上一条上涨 = 得分事件
+    pub score: bool,
+}
+
+/// 文字直播消息（任意顺序）→ 按 live_sid 升序的条目，含节次继承与得分标记
+pub fn build_plays(msgs: &[Value], tz_min: i32) -> Vec<Play> {
+    let mut msgs: Vec<&Value> = msgs.iter().collect();
+    msgs.sort_by_key(|m| m["live_sid"].as_u64().unwrap_or(0));
+    let mut seen = std::collections::HashSet::new();
+    let mut plays = Vec::new();
+    let (mut prev, mut last_period) = (None::<(u32, u32)>, String::new());
+    for m in msgs {
+        let text = s(m, "live_text");
+        if text.is_empty() || !seen.insert(s(m, "live_id")) {
+            continue;
+        }
+        let pid = s(m, "pid_text");
+        let period = if pid.contains("第") || pid.contains("加时") || pid.contains("结束") || pid.contains("中场") {
+            pid.clone()
+        } else {
+            last_period.clone()
+        };
+        last_period = period.clone();
+        let (vs, hs) = (n(m, "visit_score"), n(m, "home_score"));
+        let score = prev.is_some_and(|(pv, ph)| vs >= pv && hs >= ph && (vs > pv || hs > ph));
+        prev = Some((vs, hs));
+        let time = s(m, "live_time").get(11..16).unwrap_or("").to_string();
+        // 接口给的是北京时间，换算到用户本地
+        let time = match time.split(':').collect::<Vec<&str>>()[..] {
+            [h, mi] => beijing_unix("2000-01-01", &format!("{h}:{mi}"))
+                .map(|u| local_hm(u, tz_min))
+                .unwrap_or(time),
+            _ => time,
+        };
+        plays.push(Play { text, time, period, hs, vs, score });
+    }
+    plays
+}
+
+fn live_from(host: &str, zid: &str, blocks: usize, tz_min: i32) -> Result<Vec<Play>, Error> {
+    let base = format!("https://{host}/livetext/data/cache/livetext/{zid}/0");
+    let max_sid = get_json(&format!("{base}/max_sid.json?_={}", now_ms()), ZB)?["max_sid"]
+        .as_u64()
+        .filter(|sid| *sid > 0)
+        .ok_or_else(|| Error::Failed("该比赛暂无文字直播".into()))?;
+    let mut top = ((max_sid + 9) / 10) * 10;
+    let mut msgs: Vec<Value> = Vec::new();
+    let mut missing = 0;
+    for _ in 0..blocks {
+        if top < 10 || missing >= 2 {
+            break;
+        }
+        match get_json(&format!("{base}/page_10/{top}.htm?_={}", now_ms()), ZB) {
+            Ok(Value::Array(arr)) => {
+                missing = 0;
+                msgs.extend(arr);
+            }
+            _ => missing += 1,
+        }
+        top -= 10;
+    }
+    if msgs.is_empty() {
+        return Err(Error::Failed("该比赛暂无文字直播".into()));
+    }
+    Ok(build_plays(&msgs, tz_min))
+}
+
+/// 最近 `blocks * 10` 条文字直播（升序）；两个缓存域名互为容错
+pub fn live(zid: &str, blocks: usize, tz_min: i32) -> Result<Vec<Play>, Error> {
+    let mut last = Error::Failed("没有可用的文字直播域名".into());
+    for host in LIVE_HOSTS {
+        match live_from(host, zid, blocks, tz_min) {
+            Ok(p) => return Ok(p),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+// ---------------- 弹幕（dan.zhibo8.cc，只读） ----------------
+
+#[derive(Serialize, Debug, Default)]
+pub struct Danmu {
+    pub id: u64,
+    pub text: String,
+    /// 用户本地时刻 HH:mm
+    pub time: String,
+    pub user: String,
+    /// 1 = 彩民房间，2 = 球迷房间
+    pub room: u32,
+}
+
+/// `order_id` 大于 `after` 的弹幕，最多 `pages` 页（每页 5 条）。返回 (总数, 条目)
+pub fn danmu(zid: &str, year: &str, after: u64, pages: usize, tz_min: i32) -> Result<(u64, Vec<Danmu>), Error> {
+    let base = format!("https://dan.zhibo8.cc/data/{year}/nba/match{zid}v");
+    let cnt = get_json(&format!("{base}_count.htm?rand={}", now_ms()), ZB)?;
+    let total = s(&cnt, "num").parse::<u64>().unwrap_or(0);
+    let per = s(&cnt, "per_page").parse::<u64>().unwrap_or(5).max(1);
+    if total == 0 || pages == 0 {
+        return Ok((total, vec![]));
+    }
+    let last = (total - 1) / per;
+    // 第一次（还没有游标）取最新的几页；之后从游标所在页往后取
+    let first = if after == 0 { last.saturating_sub(pages as u64 - 1) } else { ((after + 1) / per).min(last) };
+    let mut items = Vec::new();
+    for page in first..=last {
+        if let Ok(Value::Array(arr)) = get_json(&format!("{base}_{page}.htm?rand={}", now_ms()), ZB) {
+            items.extend(parse_danmu(&arr, after, tz_min));
+        }
+    }
+    items.sort_by_key(|d| d.id);
+    items.dedup_by_key(|d| d.id);
+    Ok((total, items))
+}
+
+/// 一页弹幕（每页 5 条）→ `order_id` 大于 `after` 的条目
+pub fn parse_danmu(page: &[Value], after: u64, tz_min: i32) -> Vec<Danmu> {
+    page.iter()
+        .filter_map(|o| {
+            let (id, text) = (o["order_id"].as_u64()?, s(o, "content"));
+            (id > after && !text.is_empty()).then(|| Danmu {
+                id,
+                text,
+                // 接口给的是北京时间，换算到用户本地
+                time: beijing_unix("2000-01-01", &s(o, "createtime").get(11..16).unwrap_or(""))
+                    .map(|u| local_hm(u, tz_min))
+                    .unwrap_or_default(),
+                user: s(o, "username"),
+                room: n(o, "room"),
+            })
+        })
+        .collect()
+}
+
+// ---------------- 技术统计（直播吧 dc4pc） ----------------
+
+/// 球员一行：[姓名, 号码, 位置, 首发, 在场, 出场时间, 投篮, 三分, 罚球, 前篮板, 后篮板, 篮板, 助攻, 抢断, 盖帽, 失误, 犯规, +/-, 得分]
+fn player_row(p: &Value) -> Value {
+    let raw = |k: &str| s(p, k);
+    // position 字段对首发是「首发」而不是位置，真实位置在 pos（首发球员的 pos 也可能写成「首发」）
+    let mut pos = raw("pos");
+    if pos == "首发" {
+        pos.clear();
+    }
+    json!([
+        raw("player_name_cn"), raw("shirt_number"),
+        pos,
+        raw("position") == "首发", raw("on_court") == "1",
+        raw("minutes"), raw("field"), raw("three"), raw("free"),
+        raw("off"), raw("def"), raw("off+def"), raw("ass"), raw("ste"), raw("blo"), raw("turn"), raw("fouls"),
+        raw("plusMinus"), raw("points"),
+    ])
+}
+
+fn total_row(t: &Value) -> Value {
+    let raw = |k: &str| s(t, k);
+    json!([raw("minutes"), raw("field"), raw("three"), raw("free"), raw("off"), raw("def"), raw("off+def"), raw("ass"), raw("ste"), raw("blo"), raw("turn"), raw("fouls"), raw("points")])
+}
+
+/// 每节比分：去掉尾部未打的 0；用 v2 的 header（「第1节」「加时」…）作节名
+fn quarters(scores: &Value, header: &Value) -> Vec<(String, String)> {
+    let names: Vec<String> = header.as_array().map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+    let vals: Vec<Option<u32>> = scores.as_array().map(|a| a.iter().map(|x| x.as_str().and_then(|v| v.parse().ok())).collect()).unwrap_or_default();
+    let mut list: Vec<Option<u32>> = vals.into_iter().take_while(|v| v.is_some()).collect();
+    while list.last() == Some(&Some(0)) {
+        list.pop();
+    }
+    list.iter().enumerate().map(|(i, v)| {
+        let name = names.get(i).cloned().unwrap_or_else(|| format!("第{}节", i + 1));
+        (name, v.map(|x| x.to_string()).unwrap_or_else(|| "-".into()))
+    }).collect()
+}
+
+/// 比赛详情：实时状态、每节比分、两队球员技术统计与总计
+pub fn boxscore(zid: &str) -> Result<Value, Error> {
+    let cache = format!("?_={}", now_ms());
+    let meta = get_json(&format!("https://s.qiumibao.com/json/match/{zid}.htm{cache}"), ZB)?;
+    let date = s(&meta, "match_date");
+    if date.is_empty() {
+        return Err(Error::Failed("该比赛暂无技术统计".into()));
+    }
+    let v2 = get_json(&format!("https://bifen4pc2.qiumibao.com/json/{date}/v2/{zid}.htm{cache}"), ZB)?;
+    let player = get_json(&format!("https://dc4pc.qiumibao.com/dc/matchs/data/{date}/player_{zid}.htm{cache}"), ZB)?;
+    build_boxscore(&meta, &v2, &player)
+}
+
+/// 由三个接口的响应组装比赛详情：实时状态、每节比分、两队球员技术统计与总计
+pub fn build_boxscore(meta: &Value, v2: &Value, player: &Value) -> Result<Value, Error> {
+    let home_id = s(meta, "home_id");
+    let home = normalize(&s(meta, "home_team"));
+    let away = normalize(&s(meta, "visit_team"));
+    let pc: Vec<String> = s(&v2, "period_cn").split('\n').map(|x| x.trim().to_string()).collect();
+    let state = match s(&v2, "state").as_str() {
+        "2" => "in_progress",
+        "3" => "finished",
+        _ => "scheduled",
+    };
+    let (clock, period) = if state == "in_progress" {
+        (pc.get(1).cloned().unwrap_or_default(), pc.first().cloned().unwrap_or_default())
+    } else {
+        (String::new(), String::new())
+    };
+    let header = &v2["header"];
+
+    let data = &player["data"];
+    // host/guest 同样按 team_id 对号入座；对不上时按实测惯例 host = 客队
+    let (home_side, away_side) = if s(&data["guest"], "team_id") == home_id {
+        (&data["guest"], &data["host"])
+    } else if s(&data["host"], "team_id") == home_id {
+        (&data["host"], &data["guest"])
+    } else {
+        (&data["guest"], &data["host"])
+    };
+
+    // left/right 是页面展示位：按元数据 home_id 对号入座；对不上时按实测惯例 right = 主队
+    let left_is_home = !home_id.is_empty() && s(&v2["left"], "id") == home_id;
+    let right_is_home = home_id.is_empty() || s(&v2["right"], "id") == home_id;
+    let (home_v, away_v) = if right_is_home {
+        (&v2["right"], &v2["left"])
+    } else if left_is_home {
+        (&v2["left"], &v2["right"])
+    } else {
+        (&v2["right"], &v2["left"])
+    };
+    let side_of = |v: &Value| (s(v, "score"), quarters(&v["scores"], header));
+    let (home_score, home_q) = side_of(home_v);
+    let (away_score, away_q) = side_of(away_v);
+
+    let stat = |which: &Value| -> Value {
+        json!({
+            "players": which["on"].as_array().map(|a| a.iter().map(player_row).collect::<Vec<_>>()).unwrap_or_default(),
+            "total": total_row(&which["total"]),
+        })
+    };
+
+    Ok(json!({
+        "status": state, "period": period, "clock": clock,
+        "away": {"name": away, "abbr": abbr(&away), "score": away_score, "q": away_q},
+        "home": {"name": home, "abbr": abbr(&home), "score": home_score, "q": home_q},
+        "awayStats": stat(away_side), "homeStats": stat(home_side),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BIFEN: &str = r#"{"list":[{"id":"2345333","sdate":"2026-12-08","type":"basketball","leagueid":"924","home_team":"鹈鹕","visit_team":"勇士","home_score":"119","visit_score":"120","period_cn":"完赛","state":"3","start":"2026-12-08 09:00"},{"id":"1","type":"football","leagueid":"1","home_team":"曼联","visit_team":"切尔西","state":"3","start":"2026-12-08 03:00"}]}"#;
+    const SINA: &str = r#"try{dayCallback({"result":{"status":200,"data":{"matchs":[{"mid":"abc-1","date":"2026-12-26","time":"01:00","status":"inprogress","quarter":4,"clock":"09:37","home":{"name":"尼克斯","score":"112","tid":"1"},"away":{"name":"馬刺","score":"108","tid":"2"}},{"mid":"abc-2","date":"2026-12-26","time":"11:30","status":"","quarter":"","clock":"","home":{"name":"勇士","score":"","tid":"3"},"away":{"name":"拓荒者","score":"","tid":"4"}}]}}});}catch(e){};"#;
+
+    #[test]
+    fn civil_round_trip_and_known_dates() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2026, 12, 26), 20813);
+        assert_eq!(civil_from_days(20813), (2026, 12, 26));
+    }
+
+    #[test]
+    fn beijing_morning_game_belongs_to_previous_eastern_date() {
+        // 北京 12-26 09:00 = 美东 12-25 20:00（冬令时）
+        let unix = beijing_unix("2026-12-26", "09:00").unwrap();
+        assert_eq!(ymd(eastern_days(unix)), "2026-12-25");
+        // 东八区的 12-26 → 查询美东 12-25
+        assert_eq!(ymd(eastern_date_of_local(20813, 480)), "2026-12-25");
+        // 夏令时：北京 6-10 08:00 = 美东 6-09 20:00；本地开球时刻 08:00
+        let summer = beijing_unix("2026-06-10", "08:00").unwrap();
+        assert_eq!(ymd(eastern_days(summer)), "2026-06-09");
+        assert_eq!(local_hm(summer, 480), "08:00");
+        // 冬令时切换日两侧
+        assert_eq!(eastern_offset_secs(beijing_unix("2026-11-02", "12:00").unwrap()), -5 * 3600);
+        assert_eq!(eastern_offset_secs(beijing_unix("2026-10-30", "12:00").unwrap()), -4 * 3600);
+    }
+
+    #[test]
+    fn bifen_keeps_only_nba_games() {
+        let games = parse_bifen(BIFEN);
+        assert_eq!(games.len(), 1);
+        let g = &games[0];
+        assert_eq!((g.zid.as_str(), g.status.as_str(), g.home.as_str(), g.home_score), ("2345333", "finished", "鹈鹕", 119));
+        assert_eq!(g.q, 0);
+        assert_eq!(g.et, "2026-12-07"); // 北京 12-08 09:00 = 美东 12-07
+    }
+
+    #[test]
+    fn sina_parsesjsonp_and_normalizes_team_names() {
+        let games = parse_sina(SINA);
+        assert_eq!(games.len(), 2);
+        let (live, later) = (&games[0], &games[1]);
+        assert_eq!((live.status.as_str(), live.period.as_str(), live.clock.as_str()), ("in_progress", "第四节", "09:37"));
+        assert_eq!((live.habbr.as_str(), live.q), ("NYK", 4));
+        assert_eq!(later.away, "开拓者"); // 「拓荒者」归一
+        assert_eq!(later.aabbr, "POR");
+        assert_eq!(later.status, "scheduled");
+    }
+
+    #[test]
+    fn plays_are_sorted_deduped_and_mark_scoring() {
+        let msgs: Vec<Value> = serde_json::from_str(
+            r#"[{"live_id":"2","live_sid":20,"live_text":"库里三分命中","pid_text":"第4节","live_time":"2026-12-26 11:37:00","visit_score":"133","home_score":"126"},
+                {"live_id":"1","live_sid":10,"live_text":"第4节开始","pid_text":"第4节","live_time":"2026-12-26 11:30:00","visit_score":"130","home_score":"126"},
+                {"live_id":"2","live_sid":20,"live_text":"库里三分命中","pid_text":"第4节","live_time":"2026-12-26 11:37:00","visit_score":"133","home_score":"126"},
+                {"live_id":"3","live_sid":30,"live_text":"","pid_text":"第4节","live_time":"2026-12-26 11:37:01"}]"#,
+        ).unwrap();
+        let plays = build_plays(&msgs, 480);
+        assert_eq!(plays.len(), 2);
+        assert_eq!(plays[0].score, false);
+        assert_eq!((plays[1].score, plays[1].vs, plays[1].time.as_str()), (true, 133, "11:37"));
+        // 东八区以外的用户：时刻随偏移移动
+        assert_eq!(build_plays(&msgs, 0)[1].time, "03:37");
+    }
+
+    #[test]
+    fn quarters_drop_unplayed_trailing_zeros() {
+        let scores = serde_json::json!(["23", "31", "0", "0", "0", "0", "0", "0"]);
+        let header = serde_json::json!(["第1节", "第2节", "第3节", "第4节", "加时"]);
+        assert_eq!(quarters(&scores, &header), vec![("第1节".to_string(), "23".into()), ("第2节".to_string(), "31".into())]);
+        // 进行中的 0 分节在中间，不截
+        let mid = serde_json::json!(["20", "0", "18"]);
+        assert_eq!(quarters(&mid, &header).len(), 3);
+    }
+
+    #[test]
+    fn team_lookup() {
+        assert_eq!(abbr(&normalize("拓荒者")), "POR");
+        assert_eq!(abbr("湖人"), "LAL");
+        assert_eq!(abbr("曼联"), "");
+    }
+
+    // ---------------- 用真实接口响应做回归（样本存放在 src/testdata，离线可跑） ----------------
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(format!("{}/src/testdata/{}", env!("CARGO_MANIFEST_DIR"), name)).unwrap()
+    }
+
+    #[test]
+    fn real_scoreboards_agree_on_the_same_matchup() {
+        let zb = parse_bifen(&fixture("bifen.json"));
+        let sina = parse_sina(&fixture("sina.jsonp"));
+        assert!(!zb.is_empty() && !sina.is_empty());
+        for g in &zb {
+            assert!(!g.zid.is_empty() && !g.habbr.is_empty() && !g.aabbr.is_empty(), "{g:?}");
+        }
+        for g in &sina {
+            assert!(!g.id.is_empty() && !g.habbr.is_empty() && !g.aabbr.is_empty(), "{g:?}");
+        }
+        // 同一场比赛两边的美东日期一致，且直播吧的比分能覆盖到新浪的骨架上
+        let z = &zb[0];
+        let same = sina.iter().find(|g| g.home == z.home && g.away == z.away).expect("新浪里应有同一场比赛");
+        assert_eq!(same.et, z.et);
+    }
+
+    #[test]
+    fn real_text_live_block_builds_plays() {
+        let block: Vec<Value> = serde_json::from_str(&fixture("dingshi_block.json")).unwrap();
+        let plays = build_plays(&block, 480);
+        assert!(!plays.is_empty());
+        let texts: std::collections::HashSet<&str> = plays.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts.len(), plays.len(), "同一条消息不应重复");
+        assert!(plays.iter().all(|p| p.time.len() == 5), "时刻应为 HH:mm");
+        assert!(plays.windows(2).all(|w| w[0].hs <= w[1].hs || w[0].vs <= w[1].vs), "比分不应回退");
+    }
+
+    #[test]
+    fn real_danmu_page_only_returns_newer_items() {
+        let page: Vec<Value> = serde_json::from_str(&fixture("danmu_page.json")).unwrap();
+        let items = parse_danmu(&page, 0, 480);
+        assert!(items.len() <= 5 && !items.is_empty());
+        assert!(items.windows(2).all(|w| w[0].id < w[1].id), "按 order_id 升序");
+        assert!(items.iter().all(|d| d.time.len() == 5 && (1..=2).contains(&d.room)));
+        assert_eq!(parse_danmu(&page, items[items.len() - 1].id, 480).len(), 0, "游标之后没有新弹幕");
+    }
+
+    #[test]
+    fn real_boxscore_sides_match_the_scoreboard() {
+        let meta: Value = serde_json::from_str(&fixture("meta.json")).unwrap();
+        let v2: Value = serde_json::from_str(&fixture("v2.json")).unwrap();
+        let player: Value = serde_json::from_str(&fixture("player.json")).unwrap();
+        let box_ = build_boxscore(&meta, &v2, &player).unwrap();
+
+        // 展示位（v2 的 left/right）与主客队的对应：拿直播吧比分列表当独立参照
+        let zb = parse_bifen(&fixture("bifen.json"));
+        let z = zb.iter().find(|g| g.zid == s(&v2, "id")).or_else(|| zb.first()).unwrap();
+        assert_eq!(box_["home"]["name"], z.home);
+        assert_eq!(box_["away"]["name"], z.away);
+        assert_eq!(box_["home"]["score"], z.home_score.to_string());
+        assert_eq!(box_["away"]["score"], z.away_score.to_string());
+        // 球员统计（host/guest）与主客队的对应：全队总得分应等于最终比分
+        let points = |side: &str| box_[side]["total"][12].as_str().unwrap().parse::<u32>().unwrap();
+        assert_eq!(points("homeStats"), z.home_score);
+        assert_eq!(points("awayStats"), z.away_score);
+        // 完赛时每节比分之和等于总分
+        let sum = |side: &str| box_[side]["q"].as_array().unwrap().iter().map(|q| q[1].as_str().unwrap().parse::<u32>().unwrap()).sum::<u32>();
+        if box_["status"] == "finished" {
+            assert_eq!(sum("home"), z.home_score);
+            assert_eq!(sum("away"), z.away_score);
+        }
+        let row = &box_["homeStats"]["players"][0];
+        assert_eq!(row.as_array().unwrap().len(), 19);
+        assert_eq!(box_["homeStats"]["total"].as_array().unwrap().len(), 13);
+    }
+}
