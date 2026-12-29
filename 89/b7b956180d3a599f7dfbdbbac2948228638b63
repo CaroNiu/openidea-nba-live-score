@@ -1,0 +1,24 @@
+src/data.rs
+  s_be6a0df5a778d1::t_6864ea74ce6063 821
+  s_be6a0df5a778d1::t_f61305dc08e62f 587,590
+  s_be6a0df5a778d1::t_6e715d9df72e03 832-833
+web/app.js
+  s_be6a0df5a778d1::t_73db84e10debf3 262-266,275-277
+  s_be6a0df5a778d1::t_26e11c9269d02d 232-235
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "89b7b956180d3a599f7dfbdbbac2948228638b63",
+  "prompts": {},
+  "sessions": {
+    "s_be6a0df5a778d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5.4"
+      },
+      "human_author": "Caro_Niu <43942296+caroniu@users.noreply.github.com>"
+    }
+  }
+}
