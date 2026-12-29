@@ -224,13 +224,15 @@
 
   // ---------- 技术统计 ----------
   const STAT_COLUMNS = ['球员', '位置', '时间', '投篮', '三分', '罚球', '前板', '后板', '篮板', '助攻', '抢断', '盖帽', '失误', '犯规', '+/-', '得分'];
-  const TOTAL_COLUMNS = ['时间', '投篮', '三分', '罚球', '前板', '后板', '篮板', '助攻', '抢断', '盖帽', '失误', '犯规', '得分'];
 
   function statsTable(stats) {
     const table = el('table', 'stats');
     const head = el('tr');
     STAT_COLUMNS.forEach((name) => head.append(el('th', '', name)));
-    table.append(el('thead', '', undefined).append(head));
+    // append 没有返回值：表头行要先放进 thead，再把 thead 放进 table
+    const thead = el('thead');
+    thead.append(head);
+    table.append(thead);
     const body = el('tbody');
     (stats.players || []).forEach((p) => {
       const [name, jersey, pos, starter, onCourt, ...rest] = p;
@@ -257,8 +259,11 @@
     const node = $('#box');
     node.replaceChildren();
     const line = el('div', 'score-line');
-    const away = el('span', box.away.score > box.home.score ? 'win' : '', `${box.away.name} ${box.away.score}`);
-    const home = el('span', box.home.score > box.away.score ? 'win' : '', `${box.home.score} ${box.home.name}`);
+    // 接口给的是字符串比分：按字典序 "95" > "108" 会判错胜方，要转成数值再比
+    const awayScore = Number(box.away.score);
+    const homeScore = Number(box.home.score);
+    const away = el('span', awayScore > homeScore ? 'win' : '', `${box.away.name} ${box.away.score}`);
+    const home = el('span', homeScore > awayScore ? 'win' : '', `${box.home.score} ${box.home.name}`);
     line.append(away, el('span', 's', '-'), home);
     node.append(line);
 
@@ -267,7 +272,9 @@
       const table = el('table', 'stats');
       const head = el('tr');
       ['', ...names].forEach((name) => head.append(el('th', '', name)));
-      table.append(el('thead').append(head));
+      const thead = el('thead');
+      thead.append(head);
+      table.append(thead);
       for (const side of ['away', 'home']) {
         const row = el('tr');
         row.append(el('td', '', box[side].abbr || box[side].name));

@@ -584,9 +584,10 @@ fn player_row(p: &Value) -> Value {
     ])
 }
 
+/// 全队一行：与球员行去掉姓名/号码/位置/首发/在场后的 14 列一一对应（接口里全队的 +/- 为空）
 fn total_row(t: &Value) -> Value {
     let raw = |k: &str| s(t, k);
-    json!([raw("minutes"), raw("field"), raw("three"), raw("free"), raw("off"), raw("def"), raw("off+def"), raw("ass"), raw("ste"), raw("blo"), raw("turn"), raw("fouls"), raw("points")])
+    json!([raw("minutes"), raw("field"), raw("three"), raw("free"), raw("off"), raw("def"), raw("off+def"), raw("ass"), raw("ste"), raw("blo"), raw("turn"), raw("fouls"), raw("plusMinus"), raw("points")])
 }
 
 /// 每节比分：去掉尾部未打的 0；用 v2 的 header（「第1节」「加时」…）作节名
@@ -817,7 +818,7 @@ mod tests {
         assert_eq!(box_["home"]["score"], z.home_score.to_string());
         assert_eq!(box_["away"]["score"], z.away_score.to_string());
         // 球员统计（host/guest）与主客队的对应：全队总得分应等于最终比分
-        let points = |side: &str| box_[side]["total"][12].as_str().unwrap().parse::<u32>().unwrap();
+        let points = |side: &str| box_[side]["total"][13].as_str().unwrap().parse::<u32>().unwrap();
         assert_eq!(points("homeStats"), z.home_score);
         assert_eq!(points("awayStats"), z.away_score);
         // 完赛时每节比分之和等于总分
@@ -828,6 +829,7 @@ mod tests {
         }
         let row = &box_["homeStats"]["players"][0];
         assert_eq!(row.as_array().unwrap().len(), 19);
-        assert_eq!(box_["homeStats"]["total"].as_array().unwrap().len(), 13);
+        // 全队总计与球员行的 14 个数据列一一对应（网页两张表共用同一套列）
+        assert_eq!(box_["homeStats"]["total"].as_array().unwrap().len(), row.as_array().unwrap().len() - 5);
     }
 }
