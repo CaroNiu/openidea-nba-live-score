@@ -322,7 +322,9 @@ impl Views for Nba {
             Err(_) => return Ok(()),
         };
         let (id, op) = (msg["id"].clone(), msg["op"].as_str().unwrap_or("").to_string());
-        let _task = host::begin_task("NBA Live Score", false);
+        // 取数要联网，可能超过单次调用 5 秒的预算：开一个后台任务把上限提到 60 秒（纯设置的读写不开，免得状态栏闪一下）
+        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box");
+        let _task = needs_network.then(|| host::begin_task("NBA Live Score", false));
         let reply: R = match op.as_str() {
             "hello" => self.hello(&msg),
             "scores" => self.scores(&msg),
