@@ -13,9 +13,9 @@ license = "MIT"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# shortcut: SDK 走本地 sparse checkout（与已安装 IDE 同版本 v0.1.63）；需要在别的机器构建时，
-# 换成 git 依赖 { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.63" }。
-openidea-plugin = { path = "../openidea-src/sdk/rust/openidea-plugin" }
+# SDK 取自 OpenIDEA 仓库的发布标签：v0.1.63 对应插件 API 1.26（IDE 0.1.63 起可加载）。
+# 要用更新的 API 就改这个 tag，并把 plugin.toml 的 engines.openidea 一起调高。
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.63" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

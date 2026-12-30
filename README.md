@@ -2,12 +2,52 @@
 
 在 OpenIDEA 里看 NBA：实时比分、文字直播 + 直播吧弹幕、球员技术统计、关注球队通知、状态栏比分。
 
-这是 [JetBrains 版](../../NBA-Live-Score-IdeaPlugin)（`main` 分支，Kotlin + Swing）在 OpenIDEA 上的对应实现，放在本仓库的独立分支 `openidea`，两边各自演进。迁移方案见 `main` 分支的 `workspace/game-plugin/2026-12-29-OpenIDEA插件迁移-技术方案.md`。
+Live NBA scores, play-by-play with fan comments, box scores and notifications for the teams you follow, in a tool window. All network access is read-only and goes to the sports data hosts listed under [权限说明](#权限说明).
 
-## 结构
+这是 [NBA Live Score（JetBrains 版）](https://github.com/CaroNiu/NBA-Live-Score-IdeaPlugin)（Kotlin + Swing）在 OpenIDEA 上的对应实现，两边各自演进。
+
+## 功能
+
+- **比分**：按美东日期查看每天赛程，可切换前一天 / 后一天，每 30 秒自动刷新；卡片上显示状态、节次与剩余时间、两队比分，点 ☆ 关注球队
+- **文字直播**：每 15 秒刷新，得分事件高亮
+- **弹幕**：直播吧球迷弹幕，只读，增量刷新
+- **技术统计**：每节比分、两队球员数据（★ 首发、● 在场上）
+- **关注球队**：开赛、节次、关键分、完赛时发 IDE 通知，点通知直接打开那场比赛；状态栏显示进行中比赛的实时比分
+
+## 安装
+
+从 [Releases](https://github.com/CaroNiu/openidea-nba-live-score/releases) 下载 `caro.nba-live-score-<版本>.oiplugin`，然后 **Settings › Plugins › 齿轮菜单 › Install Plugin from Package File…**。首次安装会列出下面的权限，确认后才生效。
+
+## 权限说明
+
+插件是运行在沙箱里的 WebAssembly 组件，能力全部来自下表的权限。没有读写项目文件、执行进程、访问剪贴板的权限；不上报任何数据，网络请求都是拉取下面这些站点的公开数据。
+
+| 权限 | 用途 |
+|---|---|
+| `storage` | 保存关注的球队、通知开关和已发过的通知记录，只在本机 |
+| `net:*.qiumibao.com` | 直播吧：每日比分（`bifen.qiumibao.com`）、文字直播（`dingshi*.qiumibao.com`）、技术统计（`s` / `dc4pc` / `bifen4pc2.qiumibao.com`） |
+| `net:dan.zhibo8.cc` | 直播吧弹幕，只读 |
+| `net:slamdunk.sports.sina.com.cn` | 新浪 NBA 每日赛程，作为比分页的骨架；直播吧缺数据时由它兜底 |
+
+English summary of the capabilities: `storage` keeps the followed teams and settings on this machine; the three `net:` grants only fetch public NBA data (scores, play-by-play, box scores and read-only fan comments from zhibo8.com / qiumibao.com, and the daily schedule from sina.com.cn). The plugin sends no telemetry.
+
+## 数据来源
+
+直播吧（比分、文字直播、弹幕、技术统计）、新浪 NBA（赛程与比分）。全部是公开的只读接口。
+
+## 开发
+
+需要 Rust stable（含 `wasm32-wasip2` 目标）和 [`openidea-plugin`](https://github.com/l0ng-ai/openidea) 工具：
+
+```sh
+cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+
+cargo test                 # 数据层与插件逻辑：用 SDK 的 mock host，不需要 IDE
+openidea-plugin build      # → dist/plugin.wasm，并做与安装时相同的校验
+openidea-plugin link       # 把当前目录登记进 IDE；之后改完代码只需 Settings › Plugins › Reload
+```
 
 ```
-plugin.toml        清单：id、能力、命令、状态栏项、工具窗口、激活条件
 src/lib.rs         插件主体：命令、定时事件、网页消息分发、关注轮询与通知
 src/data.rs        数据层：日期时区换算、HTTP、直播吧 / 新浪接口解析
 src/testdata/      真实接口响应样本，供离线回归测试
@@ -15,22 +55,15 @@ web/               工具窗口里的网页（原生 HTML/JS/CSS，无构建步�
 dist/plugin.wasm   构建产物（不入库）
 ```
 
-插件是 WebAssembly 组件，界面是沙箱里的网页：网页没有网络，所有数据通过 `postMessage` 向插件代码要，插件经 `host::fetch` 取数后回一条 JSON。
-
-## 开发
-
-需要 Rust（含 `wasm32-wasip2` 目标）和 OpenIDEA 插件 SDK。SDK 目前按本地路径依赖 `../openidea-src/sdk/rust/openidea-plugin`（OpenIDEA 仓库的 sparse checkout，tag 与目标 IDE 的版本一致；本机是 `v0.1.63`）。
+## 发布
 
 ```sh
-cargo test                                           # 数据层与插件逻辑（用 SDK 的 mock host，不需要 IDE）
-cargo build --release --target wasm32-wasip2
-cp target/wasm32-wasip2/release/nba_live_score.wasm dist/plugin.wasm
+openidea-plugin pack . --key <发布者私钥> --publisher caro   # → caro.nba-live-score-<版本>.oiplugin
+openidea-plugin check caro.nba-live-score-<版本>.oiplugin
 ```
 
-## 安装到 IDE
+把包附到 GitHub Release，再向 [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins) 提 PR。
 
-没有 `openidea-plugin link` 时：**Settings › Plugins › 齿轮菜单 › Install Plugin from Disk…**，选择本目录。首次安装会让你逐项授权网络能力。
+## 许可证
 
-## 数据来源
-
-直播吧（比分、文字直播、弹幕、技术统计）、新浪 NBA（赛程与比分）、ESPN（备用）。全部是公开的只读接口；弹幕只读，不提供发送。
+[MIT](LICENSE)

@@ -3,7 +3,7 @@ name = "NBA Live Score"
 version = "0.1.0"
 description = "在 OpenIDEA 里看 NBA：实时比分、文字直播 + 直播吧弹幕、球员技术统计、关注球队通知、状态栏比分。"
 authors = ["Caro_Niu"]
-homepage = "https://github.com/CaroNiu/NBA-Live-Score-IdeaPlugin"
+homepage = "https://github.com/CaroNiu/openidea-nba-live-score"
 license = "MIT"
 change-notes = """
 0.1.0 — 首个 OpenIDEA 版本：比分、文字直播 + 弹幕、技术统计、关注球队通知、状态栏比分。
@@ -21,17 +21,14 @@ required = [
     "net:*.qiumibao.com",               # 直播吧比分 / 文字直播 / 技术统计（bifen、dingshi、dc4pc、s 等子域名）
     "net:dan.zhibo8.cc",                # 直播吧弹幕
     "net:slamdunk.sports.sina.com.cn",  # 新浪 NBA 赛程与比分（直播吧缺数据时的兜底）
-    "net:site.web.api.espn.com",        # ESPN（备用数据源）
 ]
-optional = ["clipboard"]
+optional = []
 
 [capabilities.reasons]
 "storage" = "保存关注的球队和通知开关。"
 "net:*.qiumibao.com" = "拉取直播吧的比分、文字直播和技术统计，插件的全部数据来自这里。"
 "net:dan.zhibo8.cc" = "读取直播吧的球迷弹幕（只读）。"
 "net:slamdunk.sports.sina.com.cn" = "直播吧拿不到数据时用新浪的赛程和比分兜底。"
-"net:site.web.api.espn.com" = "直播吧和新浪都不可达时用 ESPN 兜底。"
-"clipboard" = "复制比分文本时用到。"
 
 [[contributes.commands]]
 id = "show"
