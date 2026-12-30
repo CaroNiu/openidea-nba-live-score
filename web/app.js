@@ -8,6 +8,7 @@
   const TZ = -new Date().getTimezoneOffset();
   const LIVE_INTERVAL_MS = 15000;
   const DANMU_MAX = 200;
+  const HOME = 'https://github.com/CaroNiu/openidea-nba-live-score';
 
   // ---------- 请求 / 应答 ----------
   let seq = 0;
@@ -35,8 +36,22 @@
   // ---------- 状态 ----------
   const state = {
     offset: 0, todayEt: '', et: '', games: [], game: null,
-    followed: [], notify: true, auto: true,
+    followed: [], notify: true, auto: true, prefs: {},
     danmuOn: false, boxOn: false, danmuAfter: 0,
+  };
+  // 30 队按分区排列：选队时每行一个分区
+  const DIVISIONS = [
+    ['大西洋', '凯尔特人', '篮网', '尼克斯', '76人', '猛龙'],
+    ['中部', '公牛', '骑士', '活塞', '步行者', '雄鹿'],
+    ['东南', '老鹰', '黄蜂', '热火', '魔术', '奇才'],
+    ['西北', '掘金', '森林狼', '雷霆', '开拓者', '爵士'],
+    ['太平洋', '勇士', '快船', '湖人', '太阳', '国王'],
+    ['西南', '独行侠', '火箭', '灰熊', '鹈鹕', '马刺'],
+  ];
+  const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const monthDay = (et) => {
+    const [y, m, d] = et.split('-').map(Number);
+    return `${m}月${d}日 ${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}`;
   };
   /** 插件定位一场比赛需要的字段（直播吧 id 为空时它会按日期 + 队名反查） */
   const ref = (g) => ({ zid: g.zid, et: g.et, bj: g.bj, home: g.home, away: g.away });
@@ -54,20 +69,27 @@
   const showTab = (name) => {
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('on', p.id === name));
+    if (name === 'standings') loadStandings(false);
   };
   const isFollowed = (name) => state.followed.includes(name);
   const findGame = (id) => state.games.find((g) => g.id === id);
 
   // ---------- 比分 ----------
   async function loadScores(quiet) {
+    const offset = state.offset;
     if (!quiet) setStatus('加载中…');
     try {
-      const data = await rpc('scores', { offset: state.offset });
+      const data = await rpc('scores', { offset });
+      if (offset !== state.offset) return; // 等待期间用户又翻了日期
       state.et = data.et;
       state.games = data.games;
       renderScores(data.games);
       const sources = [...new Set(data.games.map((g) => g.source === 'zhibo8' ? '直播吧' : '新浪'))].join(' + ');
       setStatus(`${data.et} · ${data.games.length} 场${sources ? ' · ' + sources : ''}`);
+      if (!data.games.length) {
+        const next = await nextGameDay(offset).catch(() => null);
+        if (offset === state.offset) renderOffDay(next);
+      }
     } catch (e) {
       setStatus('加载失败：' + e.message, true);
       $('#games').replaceChildren(el('div', 'empty', '加载失败：' + e.message));
@@ -117,9 +139,77 @@
   function renderScores(games) {
     const names = { 0: '美东今天', '-1': '美东昨天', 1: '美东明天' };
     $('#dateLabel').textContent = names[state.offset] || '';
-    $('#games').replaceChildren(
-      ...(games.length ? games.map(gameCard) : [el('div', 'empty', '这一天没有比赛')]),
-    );
+    const nodes = [];
+    // 还没有关注球队、也没有点「暂不选择」时，先让用户选队
+    if (!state.followed.length && !state.prefs.onboarded) nodes.push(onboardCard());
+    nodes.push(...(games.length ? games.map(gameCard) : [offDay()]));
+    $('#games').replaceChildren(...nodes);
+  }
+
+  function teamGrid() {
+    const grid = el('div', 'grid');
+    DIVISIONS.forEach(([division, ...teams]) => {
+      const row = el('div', 'div-row');
+      row.append(el('span', 'div-name', division));
+      teams.forEach((name) => {
+        const button = el('button', 'team' + (isFollowed(name) ? ' on' : ''), name);
+        button.addEventListener('click', () => toggleFollow(name));
+        row.append(button);
+      });
+      grid.append(row);
+    });
+    return grid;
+  }
+
+  function onboardCard() {
+    const card = el('div', 'game onboard');
+    const head = el('div', 'meta');
+    head.append(el('span', '', '选择你关注的球队，开赛和比分提醒会通知你'));
+    const skip = el('button', 'link', '暂不选择');
+    skip.addEventListener('click', async () => {
+      try {
+        state.prefs = (await rpc('pref', { key: 'onboarded', value: true })).prefs;
+        renderScores(state.games);
+      } catch { /* 存不下就下次再问 */ }
+    });
+    head.append(skip);
+    card.append(head, teamGrid());
+    return card;
+  }
+
+  // 休赛日：提示没有比赛，下面留一块位置放最近一个比赛日的预告
+  function offDay() {
+    const box = el('div', 'offday');
+    const preview = el('div', 'preview');
+    preview.id = 'preview';
+    box.append(el('div', 'empty', '这一天没有比赛'), preview);
+    return box;
+  }
+
+  async function nextGameDay(from) {
+    for (let offset = from + 1; offset <= from + 5; offset += 1) {
+      const data = await rpc('scores', { offset });
+      if (data.games.length) return data;
+    }
+    return null;
+  }
+
+  function renderOffDay(next) {
+    const preview = $('#preview');
+    if (!preview) return;
+    if (!next) {
+      preview.append(el('div', 'empty', '近几天都没有赛程'));
+      return;
+    }
+    const christmas = next.et.endsWith('-12-25'); // 美东 12 月 25 日的比赛就是圣诞大战
+    const card = el('div', 'game preview');
+    card.append(el('div', 'meta', `${christmas ? '🎄 圣诞大战 · ' : ''}下一场比赛日 ${monthDay(next.et)} · ${next.games.length} 场`));
+    next.games.forEach((g) => {
+      const row = el('div', 'prow');
+      row.append(el('span', 't', g.start), teamRow(g, 'away'), el('span', 'at', '@'), teamRow(g, 'home'));
+      card.append(row);
+    });
+    preview.append(card);
   }
 
   async function toggleFollow(team) {
@@ -127,8 +217,77 @@
       const data = await rpc('follow', { team, on: !isFollowed(team) });
       state.followed = data.followed || [];
       renderScores(state.games);
+      // 设置页打开着时，同步那里的球队网格
+      const grid = $('#followGrid');
+      if (grid && $('#settings').classList.contains('on')) renderFollowGrid();
     } catch (e) {
       setStatus('关注失败：' + e.message, true);
+    }
+  }
+
+  function renderFollowGrid() {
+    const fresh = teamGrid();
+    fresh.id = 'followGrid';
+    $('#followGrid').replaceWith(fresh);
+  }
+
+  // ---------- 排名 ----------
+  // 排名变化很慢：10 分钟内切回这个标签页不重新请求
+  const STANDINGS_TTL_MS = 10 * 60 * 1000;
+  const standings = { data: null, at: 0, conf: 'west' };
+
+  // ESPN 给的是 "W3" / "L11"，显示成「3 连胜」「11 连败」
+  const streakText = (streak) => {
+    const m = /^([WL])(\d+)$/.exec(streak || '');
+    return m ? `${m[2]} 连${m[1] === 'W' ? '胜' : '败'}` : '-';
+  };
+
+  function renderStandings() {
+    const rows = (standings.data && standings.data[standings.conf]) || [];
+    const frag = document.createDocumentFragment();
+    const head = el('div', 'shead');
+    ['', '', '球队', '胜负', '胜率', '近况'].forEach((label) => head.append(el('span', '', label)));
+    frag.append(head);
+    let zone = null;
+    rows.forEach((t) => {
+      // 前 6 名直接进季后赛，7-10 名打附加赛
+      const next = t.seed <= 6 ? '季后赛区' : t.seed <= 10 ? '附加赛区' : '';
+      if (next !== zone) {
+        zone = next;
+        if (zone) frag.append(el('div', 'zone', zone));
+      }
+      const row = el('div', 'srow' + (t.seed > 10 ? ' out' : ''));
+      row.title = `主场 ${t.home}　客场 ${t.away}　近 10 场 ${t.last10}${t.gb && t.gb !== '-' ? `　胜差 ${t.gb}` : ''}`;
+      row.append(
+        el('span', 'rank', String(t.seed)),
+        el('span', 'abbr', t.abbr),
+        el('span', 'name', t.name + (t.clincher ? ' *' : '')),
+        el('span', 'rec', `${t.wins}/${t.losses}`),
+        el('span', 'rec', t.pct > 0 ? (t.pct * 100).toFixed(1) + '%' : '-'),
+        el('span', 'streak ' + (t.streak[0] === 'W' ? 'w' : t.streak[0] === 'L' ? 'l' : ''), streakText(t.streak)),
+      );
+      frag.append(row);
+    });
+    $('#standingsBody').replaceChildren(frag);
+  }
+
+  async function loadStandings(force) {
+    const status = $('#standingsStatus');
+    if (!force && standings.data && Date.now() - standings.at < STANDINGS_TTL_MS) {
+      renderStandings();
+      return;
+    }
+    status.classList.remove('err');
+    status.textContent = '加载中…';
+    try {
+      standings.data = await rpc('standings');
+      standings.at = Date.now();
+      renderStandings();
+      status.textContent = `${standings.data.season} 赛季 · ESPN`;
+    } catch (e) {
+      $('#standingsBody').replaceChildren(el('div', 'empty', '加载失败：' + e.message));
+      status.textContent = '加载失败';
+      status.classList.add('err');
     }
   }
 
@@ -343,6 +502,15 @@
     $('#today').addEventListener('click', () => { state.offset = 0; loadScores(); });
     $('#refresh').addEventListener('click', () => loadScores());
     $('#back').addEventListener('click', () => showTab('scores'));
+    $('#settingsBtn').addEventListener('click', () => { renderFollowGrid(); showTab('settings'); });
+    $('#settingsBack').addEventListener('click', () => showTab('scores'));
+    $('#homeLink').addEventListener('click', () => rpc('open-url', { url: HOME }).catch(() => {}));
+    document.querySelectorAll('.subtab').forEach((b) => b.addEventListener('click', () => {
+      standings.conf = b.dataset.conf;
+      document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('on', x === b));
+      renderStandings();
+    }));
+    $('#standingsRefresh').addEventListener('click', () => loadStandings(true));
 
     const toggle = (button, flag, on, off) => button.addEventListener('click', async () => {
       state[flag] = !state[flag];
@@ -373,6 +541,7 @@
       const settings = await rpc('hello', { tz: TZ });
       state.followed = settings.followed || [];
       state.notify = settings.notify !== false;
+      state.prefs = settings.prefs || {};
     } catch { /* 插件没应答时按默认设置继续 */ }
     $('#notify').checked = state.notify;
     $('#auto').checked = state.auto;

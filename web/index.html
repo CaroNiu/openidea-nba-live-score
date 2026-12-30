@@ -9,10 +9,40 @@
   <header class="topbar">
     <nav class="tabs">
       <button class="tab on" data-tab="scores">比分</button>
+      <button class="tab" data-tab="standings">排名</button>
       <button class="tab" data-tab="live">直播</button>
     </nav>
     <span id="status" class="status"></span>
+    <span class="grow"></span>
+    <button id="settingsBtn" title="设置">⚙</button>
   </header>
+
+  <section id="settings" class="panel">
+    <div class="toolbar">
+      <button id="settingsBack">◀ 比分</button>
+      <span class="live-title">设置</span>
+    </div>
+    <div id="settingsBody" class="pane">
+      <h4>关注的球队</h4>
+      <div id="followGrid" class="grid"></div>
+      <p class="muted small">点球队名即可关注或取消，比分页卡片上的 ☆ 也可以。关注后，比赛开赛、进入关键分和结束时会在 IDE 里通知你。</p>
+      <h4>关于</h4>
+      <p class="small"><button id="homeLink" class="link">项目主页</button>　数据来自直播吧、新浪、ESPN 的公开接口</p>
+    </div>
+  </section>
+
+  <section id="standings" class="panel">
+    <div class="toolbar">
+      <div class="tabs">
+        <button class="subtab on" data-conf="west">西部</button>
+        <button class="subtab" data-conf="east">东部</button>
+      </div>
+      <span id="standingsStatus" class="status"></span>
+      <span class="grow"></span>
+      <button id="standingsRefresh">刷新</button>
+    </div>
+    <div id="standingsBody" class="pane"></div>
+  </section>
 
   <section id="scores" class="panel on">
     <div class="toolbar">

@@ -8,11 +8,12 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 
 ## 功能
 
-- **比分**：按美东日期查看每天赛程，可切换前一天 / 后一天，每 30 秒自动刷新；卡片上显示状态、节次与剩余时间、两队比分，点 ☆ 关注球队
+- **比分**：按美东日期查看每天赛程，可切换前一天 / 后一天，每 30 秒自动刷新；卡片上显示状态、节次与剩余时间、两队比分，点 ☆ 关注球队。休赛日会预告最近一个比赛日的赛程
+- **排名**：东西部排名（ESPN），按季后赛区、附加赛区分组，显示胜负、胜率与连胜
 - **文字直播**：每 15 秒刷新，得分事件高亮
 - **弹幕**：直播吧球迷弹幕，只读，增量刷新
 - **技术统计**：每节比分、两队球员数据（★ 首发、● 在场上）
-- **关注球队**：开赛、节次、关键分、完赛时发 IDE 通知，点通知直接打开那场比赛；状态栏显示进行中比赛的实时比分
+- **关注球队**：开赛、节次、关键分、完赛时发 IDE 通知，点通知直接打开那场比赛；状态栏显示进行中比赛的实时比分。第一次打开时会让你点选关注的球队，之后可以在右上角的设置里修改
 
 ## 安装
 
@@ -28,8 +29,10 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 | `net:*.qiumibao.com` | 直播吧：每日比分（`bifen.qiumibao.com`）、文字直播（`dingshi*.qiumibao.com`）、技术统计（`s` / `dc4pc` / `bifen4pc2.qiumibao.com`） |
 | `net:dan.zhibo8.cc` | 直播吧弹幕，只读 |
 | `net:slamdunk.sports.sina.com.cn` | 新浪 NBA 每日赛程，作为比分页的骨架；直播吧缺数据时由它兜底 |
+| `net:site.web.api.espn.com` | ESPN 的东西部排名 |
+| `net:site.api.espn.com` | ESPN 的备用域名，主域名不可达时使用 |
 
-English summary of the capabilities: `storage` keeps the followed teams and settings on this machine; the three `net:` grants only fetch public NBA data (scores, play-by-play, box scores and read-only fan comments from zhibo8.com / qiumibao.com, and the daily schedule from sina.com.cn). The plugin sends no telemetry.
+English summary of the capabilities: `storage` keeps the followed teams and settings on this machine; the `net:` grants only fetch public NBA data (scores, play-by-play, box scores and read-only fan comments from zhibo8.com / qiumibao.com, the daily schedule from sina.com.cn, and the conference standings from espn.com). The plugin sends no telemetry.
 
 ## 数据来源
 

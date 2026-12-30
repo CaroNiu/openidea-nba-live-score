@@ -40,6 +40,22 @@ fn notify_on() -> bool {
     host::storage::get("notify").ok().flatten().map(|v| v != "0").unwrap_or(true)
 }
 
+/// 网页可以修改的选项（关注球队和通知开关各有自己的存储项）
+const PREF_KEYS: &[&str] = &["onboarded", "shareTheme", "watermark"];
+
+fn prefs() -> Value {
+    host::storage::get("prefs").ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_else(|| json!({}))
+}
+
+fn set_pref(key: &str, value: &Value) {
+    if !PREF_KEYS.contains(&key) {
+        return;
+    }
+    let mut p = prefs();
+    p[key] = value.clone();
+    let _ = host::storage::set("prefs", &p.to_string());
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -82,7 +98,13 @@ impl Nba {
             self.tz_min = tz as i32;
             let _ = host::storage::set("tz", &tz.to_string());
         }
-        Ok(json!({ "followed": followed(), "notify": notify_on() }))
+        Ok(json!({ "followed": followed(), "notify": notify_on(), "prefs": prefs() }))
+    }
+
+    /// 网页改一个选项（如「已跳过选队」「分享图主题」），返回改后的全部选项
+    fn set_pref_op(&mut self, msg: &Value) -> R {
+        set_pref(&field(msg, "key"), &msg["value"]);
+        Ok(json!({ "prefs": prefs() }))
     }
 
     fn scores(&mut self, msg: &Value) -> R {
@@ -124,6 +146,10 @@ impl Nba {
 
     fn boxscore(&mut self, msg: &Value) -> R {
         Ok(data::boxscore(&self.zid(msg)?)?)
+    }
+
+    fn standings(&mut self) -> R {
+        data::standings()
     }
 
     fn follow(&mut self, msg: &Value) -> R {
@@ -323,16 +349,18 @@ impl Views for Nba {
         };
         let (id, op) = (msg["id"].clone(), msg["op"].as_str().unwrap_or("").to_string());
         // 取数要联网，可能超过单次调用 5 秒的预算：开一个后台任务把上限提到 60 秒（纯设置的读写不开，免得状态栏闪一下）
-        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box");
+        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings");
         let _task = needs_network.then(|| host::begin_task("NBA Live Score", false));
         let reply: R = match op.as_str() {
             "hello" => self.hello(&msg),
             "scores" => self.scores(&msg),
+            "standings" => self.standings(),
             "live" => self.live(&msg),
             "danmu" => self.danmu(&msg),
             "box" => self.boxscore(&msg),
             "follow" => self.follow(&msg),
             "notify" => self.set_notify(&msg),
+            "pref" => self.set_pref_op(&msg),
             // 网页没有网络也不能跳转：转播入口这类外链交给 IDE 用系统浏览器打开
             "open-url" => {
                 let url = field(&msg, "url");
@@ -476,7 +504,7 @@ mod tests {
         // 网页上报时区（东九区），并读回设置
         let reply = ask(&mut plugin, &host, "hello", json!({ "tz": 540 }));
         assert_eq!(&reply["ok"], &json!(true));
-        assert_eq!(&reply["data"], &json!({ "followed": [], "notify": true }));
+        assert_eq!(&reply["data"], &json!({ "followed": [], "notify": true, "prefs": {} }));
         assert_eq!(host.storage()["tz"], "540");
 
         let reply = ask(&mut plugin, &host, "follow", json!({ "team": "拓荒者", "on": true }));
@@ -484,11 +512,16 @@ mod tests {
         let reply = ask(&mut plugin, &host, "follow", json!({ "team": "曼联", "on": true }));
         assert_eq!(reply["data"]["followed"], json!(["开拓者"]), "不是 NBA 球队就不关注");
 
+        let reply = ask(&mut plugin, &host, "pref", json!({ "key": "onboarded", "value": true }));
+        assert_eq!(reply["data"]["prefs"], json!({ "onboarded": true }));
+        ask(&mut plugin, &host, "pref", json!({ "key": "tz", "value": 0 }));
+        assert_eq!(prefs()["tz"], Value::Null, "不在允许列表里的键不会被保存");
+
         ask(&mut plugin, &host, "notify", json!({ "on": false }));
         // 新实例（闲置回收后重新激活）从存储读回设置
         let mut revived = Nba::default();
         revived.activate(&Context::default()).unwrap();
         let reply = ask(&mut revived, &host, "hello", json!({}));
-        assert_eq!(reply["data"], json!({ "followed": ["开拓者"], "notify": false }));
+        assert_eq!(reply["data"], json!({ "followed": ["开拓者"], "notify": false, "prefs": { "onboarded": true } }));
     }
 }

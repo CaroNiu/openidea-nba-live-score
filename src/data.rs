@@ -674,6 +674,99 @@ pub fn build_boxscore(meta: &Value, v2: &Value, player: &Value) -> Result<Value,
     }))
 }
 
+// ---------------- 排名（ESPN） ----------------
+
+const ESPN_HOSTS: [&str; 2] = ["https://site.web.api.espn.com", "https://site.api.espn.com"];
+/// ESPN 的球队缩写与本插件标准缩写不同的 5 队
+const ESPN_ABBR: &[(&str, &str)] = &[("NO", "NOP"), ("GS", "GSW"), ("UTAH", "UTA"), ("SA", "SAS"), ("NY", "NYK")];
+
+/// 标准缩写 → 中文队名；不是 NBA 球队返回空串
+pub fn team_name(abbr: &str) -> &'static str {
+    TEAMS.iter().find(|(a, _)| *a == abbr).map(|(_, n)| *n).unwrap_or("")
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Standing {
+    pub abbr: String,
+    pub name: String,
+    pub wins: u32,
+    pub losses: u32,
+    /// 胜率 0~1
+    pub pct: f64,
+    /// 与分区第一的胜差；分区第一为 "-"
+    pub gb: String,
+    /// ESPN 原样给出，如 "W3"、"L11"
+    pub streak: String,
+    pub home: String,
+    pub away: String,
+    pub last10: String,
+    /// 分区排名；赛季初 ESPN 给 0，这时用列表里的顺序
+    pub seed: u32,
+    /// 已锁定季后赛等标记（x / y / z / *），没有则为空
+    pub clincher: String,
+}
+
+/// 解析 ESPN 排名：返回 (东部, 西部)，各按名次升序
+pub fn parse_standings(root: &Value) -> (Vec<Standing>, Vec<Standing>) {
+    let mut east = Vec::new();
+    let mut west = Vec::new();
+    for child in root["children"].as_array().into_iter().flatten() {
+        let conference = match s(child, "name").as_str() {
+            "Eastern Conference" => &mut east,
+            "Western Conference" => &mut west,
+            _ => continue,
+        };
+        for (i, entry) in child["standings"]["entries"].as_array().into_iter().flatten().enumerate() {
+            let raw = s(&entry["team"], "abbreviation");
+            let standard = ESPN_ABBR.iter().find(|(e, _)| *e == raw).map(|(_, a)| *a).unwrap_or(raw.as_str());
+            let name = team_name(standard);
+            if name.is_empty() {
+                continue;
+            }
+            let stats = entry["stats"].as_array().into_iter().flatten().collect::<Vec<_>>();
+            let stat = |k: &str| stats.iter().find(|x| x["name"] == k).map(|x| s(x, "displayValue")).unwrap_or_default();
+            let pct = stats
+                .iter()
+                .find(|x| x["name"] == "winPercent")
+                .and_then(|x| x["value"].as_f64())
+                .unwrap_or(0.0);
+            let seed = stat("playoffSeed").parse::<u32>().ok().filter(|v| (1..=30).contains(v)).unwrap_or(i as u32 + 1);
+            conference.push(Standing {
+                abbr: standard.into(),
+                name: name.into(),
+                wins: stat("wins").parse().unwrap_or(0),
+                losses: stat("losses").parse().unwrap_or(0),
+                pct,
+                gb: stat("gamesBehind"),
+                streak: stat("streak"),
+                home: stat("Home"),
+                away: stat("Road"),
+                last10: stat("Last Ten Games"),
+                seed,
+                clincher: stat("clincher"),
+            });
+        }
+    }
+    east.sort_by_key(|t| t.seed);
+    west.sort_by_key(|t| t.seed);
+    (east, west)
+}
+
+/// 当前赛季的东西部排名；主域名失败时换备用域名
+pub fn standings() -> Result<Value, Error> {
+    let mut last = Error::Failed("ESPN 排名暂不可用".into());
+    for host in ESPN_HOSTS {
+        match get_json(&format!("{host}/apis/v2/sports/basketball/nba/standings"), "https://www.espn.com/") {
+            Ok(root) => {
+                let (east, west) = parse_standings(&root);
+                return Ok(json!({ "season": s(&root["season"], "displayName"), "east": east, "west": west }));
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,6 +858,26 @@ mod tests {
         std::fs::read_to_string(format!("{}/src/testdata/{}", env!("CARGO_MANIFEST_DIR"), name)).unwrap()
     }
 
+    fn fixture_json(name: &str) -> Value {
+        serde_json::from_str(&fixture(name)).unwrap()
+    }
+
+    /// 网页离线检查用的应答样本：设置 `NBA_WEB_DUMP=<文件>` 后运行本用例，会把各操作码
+    /// 用真实接口样本组装出的应答（与插件发给网页的格式一致）写成 JSON，供无头浏览器里的模拟桥使用。
+    #[test]
+    fn dump_wire_fixtures() {
+        let Ok(path) = std::env::var("NBA_WEB_DUMP") else { return };
+        let (east, west) = parse_standings(&fixture_json("espn_standings.json"));
+        let out = json!({
+            "scores": {"et": "2026-12-28", "games": parse_sina(&fixture("sina.jsonp"))},
+            "plays": {"plays": build_plays(&fixture_json("dingshi_block.json").as_array().unwrap(), 480)},
+            "box": build_boxscore(&fixture_json("meta.json"), &fixture_json("v2.json"), &fixture_json("player.json")).unwrap(),
+            "danmu": parse_danmu(&fixture_json("danmu_page.json").as_array().unwrap(), 0, 480),
+            "standings": {"season": "2026-27", "east": east, "west": west},
+        });
+        std::fs::write(path, out.to_string()).unwrap();
+    }
+
     #[test]
     fn real_scoreboards_agree_on_the_same_matchup() {
         let zb = parse_bifen(&fixture("bifen.json"));
@@ -831,5 +944,20 @@ mod tests {
         assert_eq!(row.as_array().unwrap().len(), 19);
         // 全队总计与球员行的 14 个数据列一一对应（网页两张表共用同一套列）
         assert_eq!(box_["homeStats"]["total"].as_array().unwrap().len(), row.as_array().unwrap().len() - 5);
+    }
+
+    #[test]
+    fn espn_standings_are_split_ranked_and_renamed() {
+        let root: Value = serde_json::from_str(&fixture("espn_standings.json")).unwrap();
+        let (east, west) = parse_standings(&root);
+        assert_eq!((east.len(), west.len()), (3, 3));
+        assert_eq!(east.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["凯尔特人", "尼克斯", "雄鹿"]);
+        let leader = &east[0];
+        assert_eq!((leader.seed, leader.wins, leader.losses, leader.gb.as_str(), leader.streak.as_str()), (1, 24, 8, "-", "W12"));
+        assert!((leader.pct - 0.75).abs() < 1e-9, "胜率取数值字段");
+        assert_eq!((leader.home.as_str(), leader.away.as_str(), leader.last10.as_str()), ("14-2", "10-6", "10-0"));
+        assert_eq!(east[2].streak, "L11");
+        // 马刺在 ESPN 里的缩写是 SA，要换成标准缩写 SAS
+        assert_eq!((west[0].abbr.as_str(), west[0].name.as_str()), ("SAS", "马刺"));
     }
 }

@@ -1,0 +1,441 @@
+{
+ "season": {
+  "displayName": "2026-27"
+ },
+ "children": [
+  {
+   "name": "Eastern Conference",
+   "standings": {
+    "entries": [
+     {
+      "team": {
+       "id": "2",
+       "abbreviation": "BOS",
+       "displayName": "Boston Celtics",
+       "shortDisplayName": "Celtics"
+      },
+      "stats": [
+       {
+        "name": "gamesBehind",
+        "value": 0.0,
+        "displayValue": "-",
+        "summary": null
+       },
+       {
+        "name": "losses",
+        "value": 8.0,
+        "displayValue": "8",
+        "summary": null
+       },
+       {
+        "name": "playoffSeed",
+        "value": 1.0,
+        "displayValue": "1",
+        "summary": null
+       },
+       {
+        "name": "streak",
+        "value": 12.0,
+        "displayValue": "W12",
+        "summary": null
+       },
+       {
+        "name": "winPercent",
+        "value": 0.75,
+        "displayValue": ".750",
+        "summary": null
+       },
+       {
+        "name": "wins",
+        "value": 24.0,
+        "displayValue": "24",
+        "summary": null
+       },
+       {
+        "name": "overall",
+        "value": null,
+        "displayValue": "24-8",
+        "summary": "24-8"
+       },
+       {
+        "name": "Home",
+        "value": null,
+        "displayValue": "14-2",
+        "summary": "14-2"
+       },
+       {
+        "name": "Road",
+        "value": null,
+        "displayValue": "10-6",
+        "summary": "10-6"
+       },
+       {
+        "name": "Last Ten Games",
+        "value": null,
+        "displayValue": "10-0",
+        "summary": "10-0"
+       }
+      ]
+     },
+     {
+      "team": {
+       "id": "18",
+       "abbreviation": "NY",
+       "displayName": "New York Knicks",
+       "shortDisplayName": "Knicks"
+      },
+      "stats": [
+       {
+        "name": "gamesBehind",
+        "value": 8.0,
+        "displayValue": "8",
+        "summary": null
+       },
+       {
+        "name": "losses",
+        "value": 16.0,
+        "displayValue": "16",
+        "summary": null
+       },
+       {
+        "name": "playoffSeed",
+        "value": 7.0,
+        "displayValue": "7",
+        "summary": null
+       },
+       {
+        "name": "streak",
+        "value": 1.0,
+        "displayValue": "W1",
+        "summary": null
+       },
+       {
+        "name": "winPercent",
+        "value": 0.5,
+        "displayValue": ".500",
+        "summary": null
+       },
+       {
+        "name": "wins",
+        "value": 16.0,
+        "displayValue": "16",
+        "summary": null
+       },
+       {
+        "name": "overall",
+        "value": null,
+        "displayValue": "16-16",
+        "summary": "16-16"
+       },
+       {
+        "name": "Home",
+        "value": null,
+        "displayValue": "8-8",
+        "summary": "8-8"
+       },
+       {
+        "name": "Road",
+        "value": null,
+        "displayValue": "8-8",
+        "summary": "8-8"
+       },
+       {
+        "name": "Last Ten Games",
+        "value": null,
+        "displayValue": "4-6",
+        "summary": "4-6"
+       }
+      ]
+     },
+     {
+      "team": {
+       "id": "15",
+       "abbreviation": "MIL",
+       "displayName": "Milwaukee Bucks",
+       "shortDisplayName": "Bucks"
+      },
+      "stats": [
+       {
+        "name": "gamesBehind",
+        "value": 20.0,
+        "displayValue": "20",
+        "summary": null
+       },
+       {
+        "name": "losses",
+        "value": 29.0,
+        "displayValue": "29",
+        "summary": null
+       },
+       {
+        "name": "playoffSeed",
+        "value": 15.0,
+        "displayValue": "15",
+        "summary": null
+       },
+       {
+        "name": "streak",
+        "value": -11.0,
+        "displayValue": "L11",
+        "summary": null
+       },
+       {
+        "name": "winPercent",
+        "value": 0.14705883,
+        "displayValue": ".147",
+        "summary": null
+       },
+       {
+        "name": "wins",
+        "value": 5.0,
+        "displayValue": "5",
+        "summary": null
+       },
+       {
+        "name": "overall",
+        "value": null,
+        "displayValue": "5-29",
+        "summary": "5-29"
+       },
+       {
+        "name": "Home",
+        "value": null,
+        "displayValue": "4-13",
+        "summary": "4-13"
+       },
+       {
+        "name": "Road",
+        "value": null,
+        "displayValue": "1-16",
+        "summary": "1-16"
+       },
+       {
+        "name": "Last Ten Games",
+        "value": null,
+        "displayValue": "0-10",
+        "summary": "0-10"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Western Conference",
+   "standings": {
+    "entries": [
+     {
+      "team": {
+       "id": "24",
+       "abbreviation": "SA",
+       "displayName": "San Antonio Spurs",
+       "shortDisplayName": "Spurs"
+      },
+      "stats": [
+       {
+        "name": "gamesBehind",
+        "value": 0.0,
+        "displayValue": "-",
+        "summary": null
+       },
+       {
+        "name": "losses",
+        "value": 6.0,
+        "displayValue": "6",
+        "summary": null
+       },
+       {
+        "name": "playoffSeed",
+        "value": 1.0,
+        "displayValue": "1",
+        "summary": null
+       },
+       {
+        "name": "streak",
+        "value": 6.0,
+        "displayValue": "W6",
+        "summary": null
+       },
+       {
+        "name": "winPercent",
+        "value": 0.82857144,
+        "displayValue": ".829",
+        "summary": null
+       },
+       {
+        "name": "wins",
+        "value": 29.0,
+        "displayValue": "29",
+        "summary": null
+       },
+       {
+        "name": "overall",
+        "value": null,
+        "displayValue": "29-6",
+        "summary": "29-6"
+       },
+       {
+        "name": "Home",
+        "value": null,
+        "displayValue": "13-4",
+        "summary": "13-4"
+       },
+       {
+        "name": "Road",
+        "value": null,
+        "displayValue": "16-2",
+        "summary": "16-2"
+       },
+       {
+        "name": "Last Ten Games",
+        "value": null,
+        "displayValue": "9-1",
+        "summary": "9-1"
+       }
+      ]
+     },
+     {
+      "team": {
+       "id": "7",
+       "abbreviation": "DEN",
+       "displayName": "Denver Nuggets",
+       "shortDisplayName": "Nuggets"
+      },
+      "stats": [
+       {
+        "name": "gamesBehind",
+        "value": 9.0,
+        "displayValue": "9",
+        "summary": null
+       },
+       {
+        "name": "losses",
+        "value": 13.0,
+        "displayValue": "13",
+        "summary": null
+       },
+       {
+        "name": "playoffSeed",
+        "value": 7.0,
+        "displayValue": "7",
+        "summary": null
+       },
+       {
+        "name": "streak",
+        "value": -1.0,
+        "displayValue": "L1",
+        "summary": null
+       },
+       {
+        "name": "winPercent",
+        "value": 0.58064514,
+        "displayValue": ".581",
+        "summary": null
+       },
+       {
+        "name": "wins",
+        "value": 18.0,
+        "displayValue": "18",
+        "summary": null
+       },
+       {
+        "name": "overall",
+        "value": null,
+        "displayValue": "18-13",
+        "summary": "18-13"
+       },
+       {
+        "name": "Home",
+        "value": null,
+        "displayValue": "6-7",
+        "summary": "6-7"
+       },
+       {
+        "name": "Road",
+        "value": null,
+        "displayValue": "11-6",
+        "summary": "11-6"
+       },
+       {
+        "name": "Last Ten Games",
+        "value": null,
+        "displayValue": "6-4",
+        "summary": "6-4"
+       }
+      ]
+     },
+     {
+      "team": {
+       "id": "23",
+       "abbreviation": "SAC",
+       "displayName": "Sacramento Kings",
+       "shortDisplayName": "Kings"
+      },
+      "stats": [
+       {
+        "name": "gamesBehind",
+        "value": 23.0,
+        "displayValue": "23",
+        "summary": null
+       },
+       {
+        "name": "losses",
+        "value": 27.0,
+        "displayValue": "27",
+        "summary": null
+       },
+       {
+        "name": "playoffSeed",
+        "value": 15.0,
+        "displayValue": "15",
+        "summary": null
+       },
+       {
+        "name": "streak",
+        "value": -5.0,
+        "displayValue": "L5",
+        "summary": null
+       },
+       {
+        "name": "winPercent",
+        "value": 0.12903225,
+        "displayValue": ".129",
+        "summary": null
+       },
+       {
+        "name": "wins",
+        "value": 4.0,
+        "displayValue": "4",
+        "summary": null
+       },
+       {
+        "name": "overall",
+        "value": null,
+        "displayValue": "4-27",
+        "summary": "4-27"
+       },
+       {
+        "name": "Home",
+        "value": null,
+        "displayValue": "2-16",
+        "summary": "2-16"
+       },
+       {
+        "name": "Road",
+        "value": null,
+        "displayValue": "2-11",
+        "summary": "2-11"
+       },
+       {
+        "name": "Last Ten Games",
+        "value": null,
+        "displayValue": "2-8",
+        "summary": "2-8"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

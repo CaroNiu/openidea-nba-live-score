@@ -65,3 +65,35 @@ table.stats tr.total td { font-weight: 700; border-top: 2px solid var(--openidea
 .score-line .win { color: var(--openidea-link, #6ca0f6); }
 .qrow { display: flex; justify-content: center; gap: 10px; font-size: .85em; color: var(--openidea-fg-muted, #888); flex-wrap: wrap; }
 .empty { padding: 40px 16px; text-align: center; color: var(--openidea-fg-muted, #888); }
+
+/* 排名 */
+.subtab { font-size: .9em; padding: 1px 8px; }
+.zone { padding: 10px 10px 4px; font-size: .85em; color: var(--openidea-fg-muted, #888); }
+.shead, .srow { display: grid; grid-template-columns: 30px 40px minmax(0, 1fr) 60px 62px 84px; align-items: center; gap: 6px; padding: 4px 10px; }
+.shead { font-size: .8em; color: var(--openidea-fg-muted, #888); }
+.shead span:not(:nth-child(3)), .srow .rec, .srow .streak { text-align: right; }
+.srow .rank { color: var(--openidea-fg-muted, #888); font-variant-numeric: tabular-nums; }
+.srow .abbr { font-size: .8em; font-weight: 700; text-align: center; border-radius: 3px; background: var(--openidea-bg-selected, rgba(255,255,255,.08)); }
+.srow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow .rec { font-variant-numeric: tabular-nums; }
+.srow.out { opacity: .55; }
+.streak.w { color: var(--openidea-success, #57ab5a); }
+.streak.l { color: var(--openidea-danger, #e5534b); }
+
+/* 选队网格 / 设置页 / 休赛日预告 */
+#settingsBtn { padding: 2px 8px; }
+.grid { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.div-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.div-name { width: 44px; font-size: .85em; color: var(--openidea-fg-muted, #888); }
+.grid .team { font-size: .9em; padding: 2px 10px; }
+.game.onboard .meta { justify-content: space-between; margin-bottom: 4px; }
+button.link { border: 0; background: none; color: var(--openidea-link, #6ca0f6); padding: 0 2px; }
+#settingsBody { padding: 0 10px 10px; }
+#settingsBody h4 { margin: 10px 0 4px; font-size: 1em; }
+.small { font-size: .88em; }
+.offday .empty { padding: 16px 16px 4px; }
+.preview { margin: 0 10px 10px; }
+.prow { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+.prow .row { flex: 1; padding: 0; }
+.prow .t { width: 42px; font-size: .85em; color: var(--openidea-fg-muted, #888); font-variant-numeric: tabular-nums; }
+.prow .at { color: var(--openidea-fg-muted, #888); }

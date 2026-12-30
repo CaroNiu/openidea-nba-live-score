@@ -21,6 +21,8 @@ required = [
     "net:*.qiumibao.com",               # 直播吧比分 / 文字直播 / 技术统计（bifen、dingshi、dc4pc、s 等子域名）
     "net:dan.zhibo8.cc",                # 直播吧弹幕
     "net:slamdunk.sports.sina.com.cn",  # 新浪 NBA 赛程与比分（直播吧缺数据时的兜底）
+    "net:site.web.api.espn.com",        # ESPN 东西部排名
+    "net:site.api.espn.com",            # ESPN 备用域名
 ]
 optional = []
 
@@ -29,6 +31,8 @@ optional = []
 "net:*.qiumibao.com" = "拉取直播吧的比分、文字直播和技术统计，插件的全部数据来自这里。"
 "net:dan.zhibo8.cc" = "读取直播吧的球迷弹幕（只读）。"
 "net:slamdunk.sports.sina.com.cn" = "直播吧拿不到数据时用新浪的赛程和比分兜底。"
+"net:site.web.api.espn.com" = "拉取 ESPN 的东西部排名。"
+"net:site.api.espn.com" = "ESPN 的备用域名，主域名不可达时使用。"
 
 [[contributes.commands]]
 id = "show"
