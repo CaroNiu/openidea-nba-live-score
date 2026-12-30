@@ -84,6 +84,29 @@
     </div>
   </div>
 
+  <div id="share" class="modal hidden">
+    <div class="dialog share">
+      <div id="shareTitle" class="dialog-title"></div>
+      <canvas id="shareCanvas" width="1000" height="520"></canvas>
+      <div class="share-bar">
+        <label class="opt">主题
+          <select id="shareTheme">
+            <option value="night">自动（圣诞大战用圣诞主题）</option>
+            <option value="sunset">落日</option>
+            <option value="christmas">圣诞</option>
+          </select>
+        </label>
+        <label class="opt">水印 <input type="text" id="shareWatermark" size="28" placeholder="显示在图片左下角的文字"></label>
+      </div>
+      <div id="shareNote" class="dialog-info"></div>
+      <div class="dialog-actions">
+        <button id="shareCopy">复制图片</button>
+        <button id="shareSave">保存图片</button>
+        <button id="shareClose">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <script src="./app.js"></script>
 </body>
 </html>

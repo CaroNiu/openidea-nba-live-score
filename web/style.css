@@ -108,4 +108,10 @@ button.link { border: 0; background: none; color: var(--openidea-link, #6ca0f6);
 .dialog-sub { font-weight: 700; font-size: .9em; margin-bottom: 4px; }
 #watchLinks { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 10px; }
 #watchLinks .link { font-size: .95em; text-align: left; }
-.dialog-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* 分享图 */
+.dialog.share { width: min(560px, 94vw); }
+#shareCanvas { display: block; width: 100%; height: auto; border-radius: 6px; margin: 8px 0; }
+.share-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.share-bar select, .share-bar input { font: inherit; color: inherit; background: var(--openidea-bg-input, transparent); border: 1px solid var(--openidea-border, #444); border-radius: 4px; padding: 2px 6px; }

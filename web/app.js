@@ -126,7 +126,7 @@
       : el('span', '', game.status === 'finished' ? '完赛' : (game.start ? game.start + ' 开赛' : '未开始'));
     meta.append(left, el('span', '', [game.period, game.clock].filter(Boolean).join(' ')));
     const actions = el('div', 'actions');
-    for (const [act, label] of [['live', '💬 文字直播'], ['box', '📊 技术统计'], ['watch', '📺 在哪看']]) {
+    for (const [act, label] of [['live', '💬 文字直播'], ['box', '📊 技术统计'], ['watch', '📺 在哪看'], ['share', '📸 分享图']]) {
       const button = el('button', '', label);
       button.dataset.act = act;
       button.dataset.id = game.id;
@@ -265,6 +265,133 @@
       info.textContent = '转播信息查询失败：' + e.message;
       info.classList.add('err');
     });
+  }
+
+  // ---------- 分享图 ----------
+  // 在网页里用 Canvas 画一张 1000×520 的比分卡。三套主题只有背景渐变不同；
+  // 选「自动」时，圣诞大战（美东 12 月 25 日）的比赛用圣诞主题。
+  const SHARE_THEMES = { night: ['#0F2027', '#2C5364'], sunset: ['#355C7D', '#C06C84'], christmas: ['#0B3D2E', '#7B1113'] };
+  const DEFAULT_WATERMARK = 'NBA Live Score · OpenIDEA 插件   |   github.com/CaroNiu/openidea-nba-live-score';
+  const CANVAS_FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
+  let qrRows = null;
+  let shareGame = null;
+
+  const isChristmas = (game) => game.et.endsWith('-12-25');
+
+  function pathRound(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // 居中的一行文字放在圆角胶囊里
+  function pill(ctx, text, font, centerX, top, height, fill, color) {
+    ctx.font = font;
+    const width = ctx.measureText(text).width + 48;
+    pathRound(ctx, centerX - width / 2, top, width, height, height / 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.fillText(text, centerX, top + height / 2 + 9);
+  }
+
+  function drawQr(ctx, x, y, size) {
+    const rows = qrRows || [];
+    if (!rows.length) return;
+    const cell = Math.floor(size / (rows.length + 2)); // 四周留一格静区
+    const left = x + (size - cell * rows.length) / 2;
+    const top = y + (size - cell * rows.length) / 2;
+    pathRound(ctx, x - 8, y - 8, size + 16, size + 16, 12);
+    ctx.fillStyle = 'rgba(255,255,255,.94)';
+    ctx.fill();
+    ctx.fillStyle = '#111';
+    rows.forEach((row, r) => {
+      for (let c = 0; c < row.length; c += 1) {
+        if (row[c] === '#') ctx.fillRect(left + c * cell, top + r * cell, cell, cell);
+      }
+    });
+  }
+
+  function drawShare(canvas, game) {
+    const ctx = canvas.getContext('2d');
+    const [W, H] = [canvas.width, canvas.height];
+    const [top, bottom] = SHARE_THEMES[isChristmas(game) ? 'christmas' : state.prefs.shareTheme || 'night'];
+    const gradient = ctx.createLinearGradient(0, 0, 0, H);
+    gradient.addColorStop(0, top);
+    gradient.addColorStop(1, bottom);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.font = `22px ${CANVAS_FONT}`;
+    ctx.fillText(monthDay(game.et), 48, 70);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255,255,255,.47)';
+    ctx.font = 'bold 20px Arial';
+    ctx.fillText('NBA LIVE SCORE', W - 48, 70);
+    ctx.textAlign = 'center';
+
+    if (isChristmas(game)) pill(ctx, '圣诞大战  CHRISTMAS DAY', `bold 18px ${CANVAS_FONT}`, W / 2, 88, 38, 'rgba(255,255,255,.11)', '#FFD166');
+
+    // 两队：缩写圆标代替队徽（网页没有网络，取不到图片）
+    [[game.away, game.aabbr, 170], [game.home, game.habbr, W - 170]].forEach(([name, abbr, x]) => {
+      ctx.beginPath();
+      ctx.arc(x, 260, 72, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.24)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold ${abbr.length > 3 ? 40 : 48}px Arial`;
+      ctx.fillText(abbr, x, 277);
+      ctx.font = `bold 34px ${CANVAS_FONT}`;
+      ctx.fillText(name, x, 384);
+    });
+
+    ctx.font = 'bold 96px Arial';
+    ctx.fillText(game.status === 'scheduled' ? 'VS' : `${game.away_score} - ${game.home_score}`, W / 2, 294);
+    const status = game.status === 'finished' ? '终场'
+      : game.status === 'in_progress' ? [game.period, game.clock].filter(Boolean).join(' ')
+        : `未开始 · ${game.start}`;
+    pill(ctx, status, `bold 24px ${CANVAS_FONT}`, W / 2, 338, 52, 'rgba(255,255,255,.14)', 'rgba(255,255,255,.9)');
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255,255,255,.43)';
+    // 水印不能伸到右下角的二维码下面：太长就逐级缩小字号
+    const watermark = state.prefs.watermark || DEFAULT_WATERMARK;
+    const maxWidth = W - 118 - 16 - 48 - 48;
+    for (let size = 16; size > 11; size -= 1) {
+      ctx.font = `${size}px ${CANVAS_FONT}`;
+      if (ctx.measureText(watermark).width <= maxWidth) break;
+    }
+    ctx.fillText(watermark, 48, H - 28);
+    drawQr(ctx, W - 118, H - 118, 100);
+  }
+
+  async function openShare(game) {
+    shareGame = game;
+    $('#shareTitle').textContent = `分享图：${game.away} vs ${game.home}`;
+    $('#shareTheme').value = state.prefs.shareTheme || 'night';
+    $('#shareWatermark').value = state.prefs.watermark || '';
+    const note = $('#shareNote');
+    note.classList.remove('err');
+    note.textContent = '';
+    $('#share').classList.remove('hidden');
+    if (!qrRows) qrRows = (await rpc('qr').catch(() => ({ rows: [] }))).rows || [];
+    drawShare($('#shareCanvas'), game);
+  }
+
+  async function savePref(key, value) {
+    state.prefs[key] = value;
+    try {
+      state.prefs = (await rpc('pref', { key, value })).prefs;
+    } catch { /* 存不下就只在本次有效 */ }
   }
 
   // ---------- 排名 ----------
@@ -543,6 +670,35 @@
     $('#homeLink').addEventListener('click', () => rpc('open-url', { url: HOME }).catch(() => {}));
     $('#watchClose').addEventListener('click', () => $('#watch').classList.add('hidden'));
     $('#watch').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
+    $('#shareClose').addEventListener('click', () => $('#share').classList.add('hidden'));
+    $('#share').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
+    $('#shareTheme').addEventListener('change', (event) => {
+      savePref('shareTheme', event.target.value);
+      if (shareGame) drawShare($('#shareCanvas'), shareGame);
+    });
+    $('#shareWatermark').addEventListener('change', (event) => {
+      savePref('watermark', event.target.value.trim());
+      if (shareGame) drawShare($('#shareCanvas'), shareGame);
+    });
+    $('#shareCopy').addEventListener('click', async () => {
+      const note = $('#shareNote');
+      note.classList.remove('err');
+      try {
+        // 写剪贴板图片需要 clipboard 能力；沙箱不允许时会抛错，这时提示改用保存
+        const blob = await new Promise((resolve) => $('#shareCanvas').toBlob(resolve, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        note.textContent = '已复制，可以直接粘贴到微信、QQ 或微博。';
+      } catch (e) {
+        note.textContent = `复制失败（${e.message}）。可以点「保存图片」，或在图片上点右键另存为。`;
+        note.classList.add('err');
+      }
+    });
+    $('#shareSave').addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = shareGame ? `NBA ${shareGame.aabbr}-${shareGame.habbr}.png` : 'nba.png';
+      link.href = $('#shareCanvas').toDataURL('image/png');
+      link.click();
+    });
     document.querySelectorAll('.subtab').forEach((b) => b.addEventListener('click', () => {
       standings.conf = b.dataset.conf;
       document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('on', x === b));
@@ -566,6 +722,7 @@
       const game = findGame(target.dataset.id);
       if (game && target.dataset.act === 'live') openGame(game);
       if (game && target.dataset.act === 'watch') openWatch(game);
+      if (game && target.dataset.act === 'share') openShare(game);
       if (game && target.dataset.act === 'box') openGame(game).then(() => { if (!state.boxOn) $('#boxBtn').click(); });
     });
 

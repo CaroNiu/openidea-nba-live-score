@@ -20,6 +20,8 @@ const STATUS: &str = "nba";
 /// 关注比赛进行中时的 30 秒轮询定时器（`on-schedule` 最小粒度是 60 秒）
 const POLL: &str = "nba-poll";
 const LIVE_BLOCKS: usize = 6;
+/// 分享图里的二维码指向这里
+const HOME: &str = "https://github.com/CaroNiu/openidea-nba-live-score";
 const DANMU_PAGES: usize = 8;
 
 type R = Result<Value, Error>;
@@ -369,6 +371,7 @@ impl Views for Nba {
             "scores" => self.scores(&msg),
             "standings" => self.standings(),
             "watch" => self.watch(&msg),
+            "qr" => Ok(json!({ "rows": data::qr_rows(HOME) })),
             "live" => self.live(&msg),
             "danmu" => self.danmu(&msg),
             "box" => self.boxscore(&msg),

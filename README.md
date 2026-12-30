@@ -11,6 +11,7 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 - **比分**：按美东日期查看每天赛程，可切换前一天 / 后一天，每 30 秒自动刷新；卡片上显示状态、节次与剩余时间、两队比分，点 ☆ 关注球队。休赛日会预告最近一个比赛日的赛程
 - **排名**：东西部排名（ESPN），按季后赛区、附加赛区分组，显示胜负、胜率与连胜
 - **转播入口**：比分卡片上的「在哪看」显示这场比赛由哪家平台转播，并只跳转到持权方的官方页面（CCTV5、腾讯体育、咪咕、NBA League Pass）。不提供任何直播流
+- **分享图**：比分卡片上的「分享图」生成一张 1000×520 的比分卡，可复制到剪贴板或保存为图片；三套主题（圣诞大战自动用圣诞主题），水印可自定义，右下角的二维码指向项目主页
 - **文字直播**：每 15 秒刷新，得分事件高亮
 - **弹幕**：直播吧球迷弹幕，只读，增量刷新
 - **技术统计**：每节比分、两队球员数据（★ 首发、● 在场上）
@@ -22,7 +23,7 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 
 ## 权限说明
 
-插件是运行在沙箱里的 WebAssembly 组件，能力全部来自下表的权限。没有读写项目文件、执行进程、访问剪贴板的权限；不上报任何数据，网络请求都是拉取下面这些站点的公开数据。
+插件是运行在沙箱里的 WebAssembly 组件，能力全部来自下表的权限。没有读写项目文件、执行进程的权限，也不读取剪贴板（只在复制分享图时写入）；不上报任何数据，网络请求都是拉取下面这些站点的公开数据。
 
 | 权限 | 用途 |
 |---|---|
@@ -33,12 +34,13 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 | `net:site.web.api.espn.com` | ESPN 的东西部排名 |
 | `net:site.api.espn.com` | ESPN 的备用域名，主域名不可达时使用 |
 | `net:www.zhibo8.com` | 直播吧首页的赛程，用来查看每场比赛由哪家官方平台转播。只读取频道标注，不访问任何直播流 |
+| `clipboard`（可选） | 把生成的分享图复制到剪贴板；拒绝后仍可保存图片 |
 
-English summary of the capabilities: `storage` keeps the followed teams and settings on this machine; the `net:` grants only fetch public NBA data (scores, play-by-play, box scores and read-only fan comments from zhibo8.com / qiumibao.com, the daily schedule from sina.com.cn, and the conference standings from espn.com). The plugin sends no telemetry.
+English summary of the capabilities: `storage` keeps the followed teams and settings on this machine; the `net:` grants only fetch public NBA data (scores, play-by-play, box scores and read-only fan comments from zhibo8.com / qiumibao.com, the daily schedule from sina.com.cn, and the conference standings from espn.com). The optional `clipboard` capability is only used to copy a generated share image; the clipboard is never read. The plugin sends no telemetry.
 
 ## 数据来源
 
-直播吧（比分、文字直播、弹幕、技术统计）、新浪 NBA（赛程与比分）。全部是公开的只读接口。
+直播吧（比分、文字直播、弹幕、技术统计、转播标注）、新浪 NBA（赛程与比分）、ESPN（排名）。全部是公开的只读接口。
 
 ## 开发
 

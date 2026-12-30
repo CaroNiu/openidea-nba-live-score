@@ -18,6 +18,8 @@ crate-type = ["cdylib", "rlib"]
 openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.63" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 分享图右下角的二维码（纯 Rust，不依赖 C 代码）
+qrcode = "0.14"
 
 [profile.release]
 opt-level = "s"

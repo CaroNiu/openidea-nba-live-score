@@ -816,6 +816,21 @@ pub fn homepage() -> Result<String, Error> {
     get(ZB, ZB)
 }
 
+// ---------------- 二维码（分享图右下角） ----------------
+
+/// 文本的二维码：每行一个字符串，"#" 是深色模块、空格是浅色模块（不含四周的静区）
+pub fn qr_rows(text: &str) -> Vec<String> {
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M).expect("一个网址放得进二维码");
+    code.render::<char>()
+        .quiet_zone(false)
+        .dark_color('#')
+        .light_color(' ')
+        .build()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -924,6 +939,7 @@ mod tests {
             "danmu": parse_danmu(&fixture_json("danmu_page.json").as_array().unwrap(), 0, 480),
             "standings": {"season": "2026-27", "east": east, "west": west},
             "watch": {"channel": homepage_channel(&fixture("zhibo8_home.html"), "2144177", "猛龙", "奇才")},
+            "qr": {"rows": qr_rows("https://github.com/CaroNiu/openidea-nba-live-score")},
         });
         std::fs::write(path, out.to_string()).unwrap();
     }
@@ -1021,5 +1037,13 @@ mod tests {
         assert_eq!(homepage_channel(&html, "", "湖人", "勇士"), "");
         let cctv = r#"<li label="湖人,勇士,NBA" id="saishi9" data-type="basketball"><time>11:00</time><a href="/zhibo/nba/x.htm">CCTV5&nbsp;腾讯视频 全美直播</a></li>"#;
         assert_eq!(homepage_channel(cctv, "9", "勇士", "湖人"), "CCTV5 腾讯视频 全美直播");
+    }
+
+    #[test]
+    fn qr_rows_form_a_square_with_dark_modules() {
+        let rows = qr_rows("https://github.com/CaroNiu/openidea-nba-live-score");
+        assert!(rows.len() >= 21, "版本 1 的二维码是 21×21，网址更长时更大");
+        assert!(rows.iter().all(|r| r.len() == rows.len()), "每行长度等于行数");
+        assert!(rows.iter().any(|r| r.contains('#')));
     }
 }
