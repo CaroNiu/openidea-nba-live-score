@@ -1,0 +1,79 @@
+name: OpenIDEA release
+
+# 推送 oi-vX.Y.Z 标签：测试、构建、校验，用发布者密钥签名打包，并建一个草稿 Release（人工确认后再发布）。
+# 手动触发：只测试、构建、校验，不签名。
+# 密钥是仓库 Secret OPENIDEA_PUBLISHER_KEY，内容为 openidea-plugin keygen 生成的私钥文件。
+on:
+  push:
+    tags: ["oi-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - run: cargo test
+
+      # 取最新发布版的官方工具，和插件注册表校验时用的是同一个
+      - name: Install openidea-plugin
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          tag="$(gh release view --repo l0ng-ai/openidea --json tagName -q .tagName)"
+          gh release download "$tag" --repo l0ng-ai/openidea -p openidea-plugin-linux-x86_64.gz -D "$RUNNER_TEMP"
+          gunzip -c "$RUNNER_TEMP/openidea-plugin-linux-x86_64.gz" > "$HOME/.local/bin/openidea-plugin"
+          chmod +x "$HOME/.local/bin/openidea-plugin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - run: openidea-plugin build
+
+      - name: Sign and pack
+        id: pack
+        env:
+          KEY: ${{ secrets.OPENIDEA_PUBLISHER_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEY" ]; then echo "::notice::没有设置 OPENIDEA_PUBLISHER_KEY，跳过签名打包"; exit 0; fi
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' plugin.toml)"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "oi-v$version" ]]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与 plugin.toml 的版本 $version 不一致"
+            exit 1
+          fi
+          printf '%s' "$KEY" > "$RUNNER_TEMP/publisher.key"
+          openidea-plugin pack . --key "$RUNNER_TEMP/publisher.key" --publisher caro
+          rm -f "$RUNNER_TEMP/publisher.key"
+          file="caro.nba-live-score-$version.oiplugin"
+          openidea-plugin check "$file"
+          sha256sum "$file" > "$file.sha256"
+          cat "$file.sha256"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.pack.outputs.file != ''
+        with:
+          name: oiplugin
+          path: |
+            *.oiplugin
+            *.oiplugin.sha256
+          if-no-files-found: error
+
+      - name: Draft release
+        if: steps.pack.outputs.file != '' && startsWith(github.ref, 'refs/tags/oi-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.pack.outputs.file }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" "$FILE" "$FILE.sha256" --draft \
+            --title "${GITHUB_REF_NAME#oi-v}" --generate-release-notes

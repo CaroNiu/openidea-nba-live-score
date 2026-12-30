@@ -57,12 +57,17 @@ dist/plugin.wasm   构建产物（不入库）
 
 ## 发布
 
+推送 `oi-vX.Y.Z` 标签（版本号与 `plugin.toml` 一致）后，[发布流水线](.github/workflows/release-openidea.yml)会测试、构建、校验，用发布者密钥签名打包，并建一个草稿 Release；确认后在 Release 页发布。
+
+流水线做的事等同于：
+
 ```sh
-openidea-plugin pack . --key <发布者私钥> --publisher caro   # → caro.nba-live-score-<版本>.oiplugin
+openidea-plugin build                                                   # → dist/plugin.wasm，并做与安装时相同的校验
+openidea-plugin pack . --key <发布者私钥> --publisher caro              # → caro.nba-live-score-<版本>.oiplugin
 openidea-plugin check caro.nba-live-score-<版本>.oiplugin
 ```
 
-把包附到 GitHub Release，再向 [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins) 提 PR。
+发布后向 [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins) 提 PR，登记这个版本的下载地址和 SHA-256。
 
 ## 许可证
 
