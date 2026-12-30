@@ -88,6 +88,8 @@ fn clip(text: &str, max_bytes: usize) -> String {
 struct Nba {
     /// 网页上报的本地时区（相对 UTC 的分钟，东八区 480）：沙箱里读不到系统时区
     tz_min: i32,
+    /// 直播吧首页（取转播频道标注用）及其取回时刻；首页有几百 KB，10 分钟内不重复取
+    homepage: Option<(i64, String)>,
 }
 
 impl Nba {
@@ -150,6 +152,17 @@ impl Nba {
 
     fn standings(&mut self) -> R {
         data::standings()
+    }
+
+    /// 某场比赛由哪家平台转播（直播吧首页的频道标注）
+    fn watch(&mut self, msg: &Value) -> R {
+        let zid = self.zid(msg)?;
+        if self.homepage.as_ref().is_none_or(|(at, _)| now_secs() - at > 600) {
+            self.homepage = Some((now_secs(), data::homepage()?));
+        }
+        let html = self.homepage.as_ref().map(|(_, h)| h.as_str()).unwrap_or("");
+        let channel = data::homepage_channel(html, &zid, &field(msg, "home"), &field(msg, "away"));
+        Ok(json!({ "channel": channel }))
     }
 
     fn follow(&mut self, msg: &Value) -> R {
@@ -349,12 +362,13 @@ impl Views for Nba {
         };
         let (id, op) = (msg["id"].clone(), msg["op"].as_str().unwrap_or("").to_string());
         // 取数要联网，可能超过单次调用 5 秒的预算：开一个后台任务把上限提到 60 秒（纯设置的读写不开，免得状态栏闪一下）
-        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings");
+        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch");
         let _task = needs_network.then(|| host::begin_task("NBA Live Score", false));
         let reply: R = match op.as_str() {
             "hello" => self.hello(&msg),
             "scores" => self.scores(&msg),
             "standings" => self.standings(),
+            "watch" => self.watch(&msg),
             "live" => self.live(&msg),
             "danmu" => self.danmu(&msg),
             "box" => self.boxscore(&msg),

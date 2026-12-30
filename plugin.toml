@@ -23,6 +23,7 @@ required = [
     "net:slamdunk.sports.sina.com.cn",  # 新浪 NBA 赛程与比分（直播吧缺数据时的兜底）
     "net:site.web.api.espn.com",        # ESPN 东西部排名
     "net:site.api.espn.com",            # ESPN 备用域名
+    "net:www.zhibo8.com",               # 直播吧首页赛程里的转播频道标注
 ]
 optional = []
 
@@ -33,6 +34,7 @@ optional = []
 "net:slamdunk.sports.sina.com.cn" = "直播吧拿不到数据时用新浪的赛程和比分兜底。"
 "net:site.web.api.espn.com" = "拉取 ESPN 的东西部排名。"
 "net:site.api.espn.com" = "ESPN 的备用域名，主域名不可达时使用。"
+"net:www.zhibo8.com" = "读取直播吧首页的赛程，查看每场比赛由哪家官方平台转播。只读取频道标注，不访问任何直播流。"
 
 [[contributes.commands]]
 id = "show"

@@ -767,6 +767,55 @@ pub fn standings() -> Result<Value, Error> {
     Err(last)
 }
 
+// ---------------- 转播渠道标注（直播吧首页赛程） ----------------
+
+/// 直播吧首页赛程里某场比赛的转播频道标注，如「腾讯视频」「CCTV5 腾讯视频 全美直播」；找不到返回空串。
+///
+/// 只读取频道文字：这里不解析、也不提供任何直播流地址，插件只跳转持权方的官方页面。
+/// 条目形如 `<li label="…" id="saishi{id}" …><time>08:00</time>…<a href="/zhibo/…" …>腾讯视频</a>`，
+/// 第一个 /zhibo/ 链接的文字就是频道标注。优先按比赛 id 匹配；比分里没有直播吧 id 时（数据来自新浪）
+/// 再按 `label` 里的两队队名匹配。
+pub fn homepage_channel(html: &str, zid: &str, home: &str, away: &str) -> String {
+    let (home, away) = (normalize(home), normalize(away));
+    let mut by_name = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("id=\"saishi") {
+        let (Some(tag_open), Some(tag_len)) = (rest[..at].rfind("<li"), rest[at..].find('>')) else { break };
+        let tag = &rest[tag_open..at + tag_len];
+        let id: String = rest[at + "id=\"saishi".len()..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        let body_start = at + tag_len + 1;
+        let body_end = rest[body_start..].find("</li>").map_or(rest.len(), |e| body_start + e);
+        let channel = channel_text(&rest[body_start..body_end]);
+        if !zid.is_empty() && id == zid {
+            return channel;
+        }
+        let teams: Vec<&str> = attr(tag, "label").split(',').filter(|p| !abbr(&normalize(p)).is_empty()).collect();
+        if by_name.is_empty() && teams.len() == 2 && [home.as_str(), away.as_str()].iter().all(|t| teams.contains(t)) {
+            by_name = channel;
+        }
+        rest = &rest[body_end..];
+    }
+    by_name
+}
+
+/// 标签里的属性值：`name="…"`
+fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+    let needle = format!("{name}=\"");
+    tag.find(&needle).map(|i| tag[i + needle.len()..].split('"').next().unwrap_or("")).unwrap_or("")
+}
+
+/// 条目正文里第一个 /zhibo/ 链接的文字
+fn channel_text(body: &str) -> String {
+    let Some(link) = body.find("<a href=\"/zhibo/") else { return String::new() };
+    let Some(text_start) = body[link..].find('>') else { return String::new() };
+    body[link + text_start + 1..].split("</a>").next().unwrap_or("").replace("&nbsp;", " ").replace("&amp;", "&").trim().to_string()
+}
+
+/// 直播吧首页（赛程里带每场比赛的转播频道标注）
+pub fn homepage() -> Result<String, Error> {
+    get(ZB, ZB)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -874,6 +923,7 @@ mod tests {
             "box": build_boxscore(&fixture_json("meta.json"), &fixture_json("v2.json"), &fixture_json("player.json")).unwrap(),
             "danmu": parse_danmu(&fixture_json("danmu_page.json").as_array().unwrap(), 0, 480),
             "standings": {"season": "2026-27", "east": east, "west": west},
+            "watch": {"channel": homepage_channel(&fixture("zhibo8_home.html"), "2144177", "猛龙", "奇才")},
         });
         std::fs::write(path, out.to_string()).unwrap();
     }
@@ -959,5 +1009,17 @@ mod tests {
         assert_eq!(east[2].streak, "L11");
         // 马刺在 ESPN 里的缩写是 SA，要换成标准缩写 SAS
         assert_eq!((west[0].abbr.as_str(), west[0].name.as_str()), ("SAS", "马刺"));
+    }
+
+    #[test]
+    fn homepage_channel_matches_by_id_then_by_team_names() {
+        let html = fixture("zhibo8_home.html");
+        assert_eq!(homepage_channel(&html, "2144177", "猛龙", "奇才"), "腾讯视频");
+        assert_eq!(homepage_channel(&html, "2144176", "鹈鹕", "活塞"), "互动直播");
+        // 没有直播吧 id 时按两队队名找；WCBA 的条目不会被当成 NBA 比赛
+        assert_eq!(homepage_channel(&html, "", "奇才", "猛龙"), "腾讯视频");
+        assert_eq!(homepage_channel(&html, "", "湖人", "勇士"), "");
+        let cctv = r#"<li label="湖人,勇士,NBA" id="saishi9" data-type="basketball"><time>11:00</time><a href="/zhibo/nba/x.htm">CCTV5&nbsp;腾讯视频 全美直播</a></li>"#;
+        assert_eq!(homepage_channel(cctv, "9", "勇士", "湖人"), "CCTV5 腾讯视频 全美直播");
     }
 }

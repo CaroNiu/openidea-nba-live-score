@@ -126,7 +126,7 @@
       : el('span', '', game.status === 'finished' ? '完赛' : (game.start ? game.start + ' 开赛' : '未开始'));
     meta.append(left, el('span', '', [game.period, game.clock].filter(Boolean).join(' ')));
     const actions = el('div', 'actions');
-    for (const [act, label] of [['live', '📺 文字直播'], ['box', '📊 技术统计']]) {
+    for (const [act, label] of [['live', '💬 文字直播'], ['box', '📊 技术统计'], ['watch', '📺 在哪看']]) {
       const button = el('button', '', label);
       button.dataset.act = act;
       button.dataset.id = game.id;
@@ -229,6 +229,42 @@
     const fresh = teamGrid();
     fresh.id = 'followGrid';
     $('#followGrid').replaceWith(fresh);
+  }
+
+  // ---------- 转播入口 ----------
+  // 只列出持权方的官方页面。CCTV5 直播页只在直播吧标注了 CCTV5 转播本场时才出现。
+  const WATCH_LINKS = [
+    ['▶ CCTV5 直播页（央视转播本场）', 'https://tv.cctv.com/live/cctv5/', 'CCTV5'],
+    ['CCTV5 节目单', 'https://tv.cctv.com/epg/', ''],
+    ['腾讯体育（部分场次免费）', 'https://kbs.sports.qq.com/nba/', ''],
+    ['咪咕视频', 'https://www.miguvideo.com/', ''],
+    ['NBA League Pass（官方国际版）', 'https://watch.nba.com/', ''],
+  ];
+
+  function renderWatchLinks(channel) {
+    const list = $('#watchLinks');
+    list.replaceChildren();
+    WATCH_LINKS.filter(([, , only]) => !only || channel.includes(only)).forEach(([label, url]) => {
+      const button = el('button', 'link', label);
+      button.addEventListener('click', () => rpc('open-url', { url }).catch(() => {}));
+      list.append(button);
+    });
+  }
+
+  function openWatch(game) {
+    $('#watchTitle').textContent = `在哪看：${game.away} vs ${game.home}`;
+    const info = $('#watchInfo');
+    info.classList.remove('err');
+    info.textContent = '正在查询转播信息…';
+    renderWatchLinks('');
+    $('#watch').classList.remove('hidden');
+    rpc('watch', ref(game)).then((data) => {
+      info.textContent = data.channel ? `本场转播：${data.channel}` : '暂时查不到本场的转播信息，可以到下面的官方平台查看';
+      renderWatchLinks(data.channel);
+    }).catch((e) => {
+      info.textContent = '转播信息查询失败：' + e.message;
+      info.classList.add('err');
+    });
   }
 
   // ---------- 排名 ----------
@@ -505,6 +541,8 @@
     $('#settingsBtn').addEventListener('click', () => { renderFollowGrid(); showTab('settings'); });
     $('#settingsBack').addEventListener('click', () => showTab('scores'));
     $('#homeLink').addEventListener('click', () => rpc('open-url', { url: HOME }).catch(() => {}));
+    $('#watchClose').addEventListener('click', () => $('#watch').classList.add('hidden'));
+    $('#watch').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
     document.querySelectorAll('.subtab').forEach((b) => b.addEventListener('click', () => {
       standings.conf = b.dataset.conf;
       document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('on', x === b));
@@ -527,6 +565,7 @@
       if (target.classList.contains('star')) { toggleFollow(target.dataset.team); return; }
       const game = findGame(target.dataset.id);
       if (game && target.dataset.act === 'live') openGame(game);
+      if (game && target.dataset.act === 'watch') openWatch(game);
       if (game && target.dataset.act === 'box') openGame(game).then(() => { if (!state.boxOn) $('#boxBtn').click(); });
     });
 
