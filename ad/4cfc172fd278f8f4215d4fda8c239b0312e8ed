@@ -1,0 +1,21 @@
+.github/workflows/release-openidea.yml
+  s_be6a0df5a778d1::t_6760fc06bef911 1-79
+README.md
+  s_be6a0df5a778d1::t_b5516a942fe2f6 60-63,65-66,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ad4cfc172fd278f8f4215d4fda8c239b0312e8ed",
+  "prompts": {},
+  "sessions": {
+    "s_be6a0df5a778d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5.4"
+      },
+      "human_author": "Caro_Niu <43942296+caroniu@users.noreply.github.com>"
+    }
+  }
+}
