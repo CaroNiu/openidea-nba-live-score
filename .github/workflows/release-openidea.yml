@@ -76,4 +76,4 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" "$FILE" "$FILE.sha256" --draft \
-            --title "${GITHUB_REF_NAME#oi-v}" --generate-release-notes
+            --title "${GITHUB_REF_NAME#oi-v}" --generate-notes
