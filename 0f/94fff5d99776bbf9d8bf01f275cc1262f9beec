@@ -1,0 +1,44 @@
+plugin.toml
+  s_be6a0df5a778d1::t_ce84c5ac27ff46 37
+  s_be6a0df5a778d1::t_8417348ccbd3f3 26
+web/index.html
+  s_be6a0df5a778d1::t_e35514844e60f5 76-86
+web/style.css
+  s_be6a0df5a778d1::t_1433c586246eb0 100-111
+src/data.rs
+  s_be6a0df5a778d1::t_b4d65b1d7331aa 1013-1024
+  s_be6a0df5a778d1::t_56c578d7590b0b 926
+  s_be6a0df5a778d1::t_5331997a8c23e6 770-801,803-818
+  s_be6a0df5a778d1::t_28764d91a2d297 802
+README.md
+  s_be6a0df5a778d1::t_a97056a69d9434 13
+  s_be6a0df5a778d1::t_b8df09d07cfe25 35
+src/lib.rs
+  s_be6a0df5a778d1::t_2913d83aab81a7 91-92
+  s_be6a0df5a778d1::t_4ae62fabf3e8c5 157-167
+  s_be6a0df5a778d1::t_dca1304bf81f74 371
+  s_be6a0df5a778d1::t_50e375597bb670 365
+web/app.js
+  s_be6a0df5a778d1::t_f4de99954004c1 234-269
+  s_be6a0df5a778d1::t_480dbc2d3f5a6a 544-545
+  s_be6a0df5a778d1::t_146f7441b5e406 129
+  s_be6a0df5a778d1::t_82044e8fa8995b 568
+src/testdata/zhibo8_home.html
+  s_be6a0df5a778d1::t_fb75d23e1ca07c 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f94fff5d99776bbf9d8bf01f275cc1262f9beec",
+  "prompts": {},
+  "sessions": {
+    "s_be6a0df5a778d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5-4-261123"
+      },
+      "human_author": "Caro_Niu <43942296+caroniu@users.noreply.github.com>"
+    }
+  }
+}
