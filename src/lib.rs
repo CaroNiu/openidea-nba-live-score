@@ -171,6 +171,24 @@ impl Nba {
         Ok(json!({ "games": data::schedule(from, 7, self.tz_min)? }))
     }
 
+    /// 球员资料卡；页面只发得来数字 id。参数名用 pid：消息里的 id 是请求序号
+    fn player(&mut self, msg: &Value) -> R {
+        let id = field(msg, "pid");
+        if id.is_empty() || id.len() > 12 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(failed("球员 id 不合法"));
+        }
+        data::player(&id)
+    }
+
+    /// 球队资料：阵容、球员数据、伤病
+    fn team_info(&mut self, msg: &Value) -> R {
+        let team = field(msg, "team");
+        if data::team_name(&team).is_empty() {
+            return Err(failed("不是 NBA 球队"));
+        }
+        data::team_info(&team)
+    }
+
     /// 某场比赛由哪家平台转播（直播吧首页的频道标注）
     fn watch(&mut self, msg: &Value) -> R {
         let zid = self.zid(msg)?;
@@ -379,7 +397,7 @@ impl Views for Nba {
         };
         let (id, op) = (msg["id"].clone(), msg["op"].as_str().unwrap_or("").to_string());
         // 取数要联网，可能超过单次调用 5 秒的预算：开一个后台任务把上限提到 60 秒（纯设置的读写不开，免得状态栏闪一下）
-        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch" | "leaders" | "news" | "article" | "recap" | "schedule" | "team-schedule");
+        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch" | "leaders" | "news" | "article" | "recap" | "schedule" | "team-schedule" | "team-info" | "player");
         let _task = needs_network.then(|| host::begin_task("NBA Live Score", false));
         let reply: R = match op.as_str() {
             "hello" => self.hello(&msg),
@@ -394,6 +412,8 @@ impl Views for Nba {
             "recap" => data::recap(&self.zid(&msg)?),
             "schedule" => self.schedule(),
             "team-schedule" => self.team_schedule(&msg),
+            "team-info" => self.team_info(&msg),
+            "player" => self.player(&msg),
             "live" => self.live(&msg),
             "danmu" => self.danmu(&msg),
             "box" => self.boxscore(&msg),

@@ -9,7 +9,8 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 ## 功能
 
 - **比分**：按美东日期查看每天赛程，可切换前一天 / 后一天，每 30 秒自动刷新；卡片上显示状态、节次与剩余时间、两队比分，点 ☆ 关注球队。休赛日会预告最近一个比赛日的赛程
-- **排名**：东西部排名（ESPN），按季后赛区、附加赛区分组，显示胜负、胜率与连胜；点一支球队看它最近 5 场和未来 5 场的赛程
+- **排名**：东西部排名（ESPN），按季后赛区、附加赛区分组，显示胜负、胜率与连胜；点一支球队看它最近 5 场和未来 5 场的赛程、阵容与球员数据、伤病名单
+- **球员资料卡**：在技术统计、榜单、球队阵容里点球员名，查看基本信息和生涯、季后赛、最近 5 场的数据
 - **数据王**：赛季榜（得分、篮板、助攻、抢断、盖帽的场均前 10）、今日榜（比分页当天各场比赛的得分、篮板、助攻前 10）和未来 7 天的赛程（可只看关注球队）
 - **资讯**：直播吧的 NBA 资讯，按日期分组，点开直接在插件里读正文；正文里的图片要到浏览器里看
 - **赛后战报**：比赛结束后，直播页的「战报」显示直播吧的战报：标题、叙述和两队球员数据，各队得分最高的球员高亮
@@ -40,6 +41,7 @@ Live NBA scores, play-by-play with fan comments, box scores and notifications fo
 | `clipboard`（可选） | 把生成的分享图复制到剪贴板；拒绝后仍可保存图片 |
 | `net:m.zhibo8.com` | 直播吧的 NBA 资讯列表和文章正文（只读正文，不涉及评论） |
 | `net:news.zhibo8.com` | 比赛结束后的直播吧战报文章（标题、叙述和两队球员数据） |
+| `net:data.zhibo8.cc` | 直播吧的球队资料（阵容、球员数据、伤病名单）和球员资料卡 |
 
 English summary of the capabilities: `storage` keeps the followed teams and settings on this machine; the `net:` grants only fetch public NBA data (scores, play-by-play, box scores and read-only fan comments from zhibo8.com / qiumibao.com, the daily schedule from sina.com.cn, and the conference standings from espn.com). The optional `clipboard` capability is only used to copy a generated share image; the clipboard is never read. The plugin sends no telemetry.
 

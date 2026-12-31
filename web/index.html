@@ -116,10 +116,24 @@
   </div>
 
   <div id="team" class="modal hidden">
-    <div class="dialog">
+    <div class="dialog wide">
       <div id="teamTitle" class="dialog-title"></div>
+      <div class="tabs" id="teamTabs">
+        <button class="subtab on" data-team="schedule">赛程</button>
+        <button class="subtab" data-team="roster">阵容与数据</button>
+        <button class="subtab" data-team="injuries">伤病</button>
+      </div>
       <div id="teamBody"></div>
       <div class="dialog-actions"><button id="teamClose">关闭</button></div>
+    </div>
+  </div>
+
+  <div id="player" class="modal hidden">
+    <div class="dialog wide">
+      <div id="playerTitle" class="dialog-title"></div>
+      <div id="playerInfo" class="chips"></div>
+      <div id="playerBody"></div>
+      <div class="dialog-actions"><button id="playerClose">关闭</button></div>
     </div>
   </div>
 

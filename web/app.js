@@ -558,7 +558,7 @@
       }
       const row = el('div', 'srow' + (t.seed > 10 ? ' out' : ''));
       row.title = `主场 ${t.home}　客场 ${t.away}　近 10 场 ${t.last10}${t.gb && t.gb !== '-' ? `　胜差 ${t.gb}` : ''}　（点开查看赛程）`;
-      row.addEventListener('click', () => openTeamSchedule(t.abbr, t.name));
+      row.addEventListener('click', () => openTeam(t.abbr, t.name));
       row.append(
         el('span', 'rank', String(t.seed)),
         el('span', 'abbr', t.abbr),
@@ -628,26 +628,88 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
 
-  // 球队赛程：最近 5 场（已结束）和未来 5 场
-  async function openTeamSchedule(team, name) {
-    $('#teamTitle').textContent = `${name} · 赛程`;
+  // 球队弹窗：赛程（最近 5 场已结束 + 未来 5 场）、阵容与数据、伤病
+  const teamState = { team: '', name: '', tab: 'schedule', schedule: null, info: null };
+
+  function openTeam(team, name) {
+    Object.assign(teamState, { team, name, tab: 'schedule', schedule: null, info: null });
+    $('#teamTitle').textContent = name;
+    $('#team').classList.remove('hidden');
+    renderTeamTab();
+  }
+
+  async function renderTeamTab() {
+    document.querySelectorAll('#teamTabs .subtab').forEach((b) => b.classList.toggle('on', b.dataset.team === teamState.tab));
     const body = $('#teamBody');
     body.replaceChildren(el('div', 'empty', '加载中…'));
-    $('#team').classList.remove('hidden');
     try {
-      const data = await rpc('team-schedule', { team });
-      body.replaceChildren();
-      [['最近 5 场', data.recent], ['未来 5 场', data.upcoming]].forEach(([title, games]) => {
-        body.append(el('h4', '', title));
-        if (!games.length) body.append(el('div', 'muted small', '暂无'));
-        games.forEach((g) => {
-          const row = el('div', 'trow');
-          row.append(el('span', 't', `${localDate(g.t)}${g.state === 'post' ? '' : ' ' + localTime(g.t)}`), el('span', 'match', `${g.home ? 'vs' : '@'} ${g.opp_name}`));
-          if (g.state === 'post') row.append(el('span', 'score', `${g.my}-${g.opp}`), el('span', g.win ? 'w' : 'l', g.win ? '胜' : '负'));
-          else if (g.state === 'in') row.append(el('span', 'w', '进行中'));
-          body.append(row);
+      if (teamState.tab === 'schedule') {
+        teamState.schedule = teamState.schedule || await rpc('team-schedule', { team: teamState.team });
+        body.replaceChildren();
+        [['最近 5 场', teamState.schedule.recent], ['未来 5 场', teamState.schedule.upcoming]].forEach(([title, games]) => {
+          body.append(el('h4', '', title));
+          if (!games.length) body.append(el('div', 'muted small', '暂无'));
+          games.forEach((g) => {
+            const row = el('div', 'trow');
+            row.append(el('span', 't', `${localDate(g.t)}${g.state === 'post' ? '' : ' ' + localTime(g.t)}`), el('span', 'match', `${g.home ? 'vs' : '@'} ${g.opp_name}`));
+            if (g.state === 'post') row.append(el('span', 'score', `${g.my}-${g.opp}`), el('span', g.win ? 'w' : 'l', g.win ? '胜' : '负'));
+            else if (g.state === 'in') row.append(el('span', 'w', '进行中'));
+            body.append(row);
+          });
         });
+      } else {
+        teamState.info = teamState.info || await rpc('team-info', { team: teamState.team });
+        const info = teamState.info;
+        body.replaceChildren();
+        if (teamState.tab === 'roster') {
+          body.append(el('h4', '', '阵容'), dataTable(info.roster.table, info.roster.pids), el('h4', '', '球员数据'), dataTable(info.stats.table, info.stats.pids));
+        } else if (info.injuries.rows.length) {
+          body.append(dataTable(info.injuries));
+        } else {
+          body.append(el('div', 'empty', '当前没有伤病名单'));
+        }
+      }
+    } catch (e) {
+      body.replaceChildren(el('div', 'empty', '加载失败：' + e.message));
+    }
+  }
+
+  // ---------- 球员资料卡 ----------
+  // 通用表格：{columns, rows}；给了 pids（和 rows 一一对应）时点一行打开球员资料卡
+  function dataTable(table, pids) {
+    const node = el('table', 'stats');
+    const thead = el('thead');
+    const head = el('tr');
+    table.columns.forEach((name) => head.append(el('th', '', name)));
+    thead.append(head);
+    node.append(thead);
+    table.rows.forEach((row, i) => {
+      const tr = el('tr', pids && pids[i] ? 'link' : '');
+      row.forEach((value) => tr.append(el('td', '', value || '-')));
+      if (pids && pids[i]) tr.addEventListener('click', () => openPlayer(pids[i]));
+      node.append(tr);
+    });
+    const wrap = el('div', 'scroll');
+    wrap.append(node);
+    return wrap;
+  }
+
+  async function openPlayer(pid) {
+    const body = $('#playerBody');
+    $('#playerTitle').textContent = '球员资料';
+    $('#playerInfo').replaceChildren();
+    body.replaceChildren(el('div', 'empty', '加载中…'));
+    $('#player').classList.remove('hidden');
+    try {
+      // 参数不能叫 id：那是请求序号，重名会让应答对不上
+      const data = await rpc('player', { pid });
+      $('#playerTitle').textContent = `${data.name}${data.team ? ' · ' + data.team : ''}`;
+      (data.info || []).forEach(([label, value]) => $('#playerInfo').append(el('span', 'chip', `${label} ${value}`)));
+      body.replaceChildren();
+      (data.tables || []).filter((t) => t.rows.length).forEach((t) => {
+        body.append(el('h4', '', t.title), dataTable(t));
       });
+      if (!body.childElementCount) body.append(el('div', 'empty', '暂无数据'));
     } catch (e) {
       body.replaceChildren(el('div', 'empty', '加载失败：' + e.message));
     }
@@ -666,6 +728,10 @@
       rows.forEach((r) => {
         const rank = Number(r.rank) || 0;
         const row = el('div', 'lrow');
+        // 有直播吧 playerId 的可以点开球员资料卡
+        if (r.pid) row.addEventListener('click', () => openPlayer(r.pid));
+        row.title = r.pid ? '点开球员资料卡' : '';
+        row.classList.toggle('link', !!r.pid);
         row.append(
           el('span', 'rank' + (rank <= 3 ? ` top${rank}` : ''), r.rank),
           el('span', 'name', r.name),
@@ -685,10 +751,10 @@
     const pool = [];
     boxes.forEach((box) => ['awayStats', 'homeStats'].forEach((side) => {
       const team = box[side === 'awayStats' ? 'away' : 'home'].name;
-      box[side].players.forEach((p) => pool.push({ name: p[0], team, pts: Number(p[18]) || 0, reb: Number(p[11]) || 0, ast: Number(p[12]) || 0 }));
+      box[side].players.forEach((p, i) => pool.push({ name: p[0], team, pid: (box[side].pids || [])[i] || '', pts: Number(p[18]) || 0, reb: Number(p[11]) || 0, ast: Number(p[12]) || 0 }));
     }));
     const top = (key) => pool.filter((p) => p[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 10)
-      .map((p, i) => ({ rank: String(i + 1), name: p.name, team: p.team, value: String(p[key]) }));
+      .map((p, i) => ({ rank: String(i + 1), name: p.name, team: p.team, value: String(p[key]), pid: p.pid }));
     return [['得分', top('pts')], ['篮板', top('reb')], ['助攻', top('ast')]];
   }
 
@@ -899,9 +965,15 @@
     thead.append(head);
     table.append(thead);
     const body = el('tbody');
-    (stats.players || []).forEach((p) => {
+    (stats.players || []).forEach((p, i) => {
       const [name, jersey, pos, starter, onCourt, ...rest] = p;
       const row = el('tr');
+      // 点球员名打开资料卡
+      if (stats.pids && stats.pids[i]) {
+        row.classList.add('link');
+        row.title = '点开球员资料卡';
+        row.addEventListener('click', () => openPlayer(stats.pids[i]));
+      }
       const first = el('td');
       const badges = (starter ? '★' : '') + (onCourt ? '●' : '');
       if (badges) first.append(el('span', 'badge', badges));
@@ -1094,6 +1166,12 @@
     $('#leadersRefresh').addEventListener('click', () => loadLeaders(true));
     $('#teamClose').addEventListener('click', () => $('#team').classList.add('hidden'));
     $('#team').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
+    document.querySelectorAll('#teamTabs .subtab').forEach((b) => b.addEventListener('click', () => {
+      teamState.tab = b.dataset.team;
+      renderTeamTab();
+    }));
+    $('#playerClose').addEventListener('click', () => $('#player').classList.add('hidden'));
+    $('#player').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
     $('#newsRefresh').addEventListener('click', () => loadNews(true));
     $('#newsBack').addEventListener('click', () => showArticlePanel(null));
     $('#newsOpen').addEventListener('click', () => {

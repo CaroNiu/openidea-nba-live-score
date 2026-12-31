@@ -115,6 +115,16 @@ table.stats tr.total td { font-weight: 700; border-top: 2px solid var(--openidea
 .trow .score { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .trow .w { color: var(--openidea-success, #57ab5a); }
 .trow .l { color: var(--openidea-danger, #e5534b); }
+#teamTabs { margin-bottom: 4px; }
+#teamBody h4, #playerBody h4 { margin: 10px 0 4px; font-size: 1em; }
+
+/* 可点开的行（球员资料卡）与横向滚动的表格 */
+.dialog.wide { width: min(700px, 96vw); }
+tr.link, .lrow.link { cursor: pointer; }
+tr.link:hover td { background: var(--openidea-bg-hover, rgba(255,255,255,.06)); }
+.lrow.link:hover { background: var(--openidea-bg-hover, rgba(255,255,255,.06)); }
+.scroll { overflow-x: auto; }
+#playerInfo { margin: 8px 0 4px; }
 
 /* 资讯 */
 .nrow { padding: 7px 12px; border-bottom: 1px solid var(--openidea-border, #333); line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; }

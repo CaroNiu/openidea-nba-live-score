@@ -26,6 +26,7 @@ required = [
     "net:www.zhibo8.com",               # 直播吧首页赛程里的转播频道标注
     "net:m.zhibo8.com",                 # 直播吧 NBA 资讯列表与文章正文
     "net:news.zhibo8.com",              # 直播吧赛后战报
+    "net:data.zhibo8.cc",               # 直播吧球队资料与球员资料卡
 ]
 optional = ["clipboard"]
 
@@ -39,6 +40,7 @@ optional = ["clipboard"]
 "net:www.zhibo8.com" = "读取直播吧首页的赛程，查看每场比赛由哪家官方平台转播。只读取频道标注，不访问任何直播流。"
 "net:m.zhibo8.com" = "读取直播吧的 NBA 资讯列表和文章正文（只读正文，不涉及评论）。"
 "net:news.zhibo8.com" = "读取比赛结束后的直播吧战报文章（标题、叙述和两队球员数据）。"
+"net:data.zhibo8.cc" = "读取直播吧的球队资料（阵容、球员数据、伤病名单）和球员资料卡。"
 "clipboard" = "把生成的比分分享图复制到剪贴板。"
 
 [[contributes.commands]]

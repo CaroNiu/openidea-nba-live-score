@@ -662,6 +662,8 @@ pub fn build_boxscore(meta: &Value, v2: &Value, player: &Value) -> Result<Value,
     let stat = |which: &Value| -> Value {
         json!({
             "players": which["on"].as_array().map(|a| a.iter().map(player_row).collect::<Vec<_>>()).unwrap_or_default(),
+            // 和 players 一一对应的直播吧 playerId：网页点球员名打开资料卡用
+            "pids": which["on"].as_array().map(|a| a.iter().map(|p| s(p, "player_id")).collect::<Vec<_>>()).unwrap_or_default(),
             "total": total_row(&which["total"]),
         })
     };
@@ -871,6 +873,106 @@ pub fn schedule(from_days: i64, days: i64, tz_min: i32) -> Result<Vec<Game>, Err
         return Err(first_error.unwrap_or_else(|| Error::Failed("这几天没有赛程".into())));
     }
     Ok(games.into_iter().map(|g| finish(g, tz_min)).collect())
+}
+
+// ---------------- 球队与球员资料（直播吧数据） ----------------
+
+/// 30 队在直播吧数据接口里的 teamId（由整季赛程里每场比赛的主客队 id 整理而来）
+const ZB_TEAM_IDS: &[(&str, &str)] = &[
+    ("ATL", "6916"), ("BOS", "6915"), ("BKN", "6902"), ("CHA", "6887"), ("CHI", "6912"), ("CLE", "6914"),
+    ("DAL", "6911"), ("DEN", "6910"), ("DET", "6888"), ("GSW", "6909"), ("HOU", "6908"), ("IND", "6899"),
+    ("LAC", "6907"), ("LAL", "6906"), ("MEM", "6890"), ("MIA", "6905"), ("MIL", "6904"), ("MIN", "6903"),
+    ("NOP", "6913"), ("NYK", "6901"), ("OKC", "6893"), ("ORL", "6900"), ("PHI", "6898"), ("PHX", "6897"),
+    ("POR", "6896"), ("SAC", "6895"), ("SAS", "6894"), ("TOR", "6892"), ("UTA", "6891"), ("WAS", "6889"),
+];
+const ZB_DATA: &str = "https://data.zhibo8.cc/manage/public/app.php?_url=";
+
+/// 直播吧数据接口的响应：偶尔在 JSON 前带一段 PHP 提示，取最后一个 `<br />` 之后的部分
+fn zb_data(text: &str, what: &str) -> Result<Value, Error> {
+    let body = text.rfind("<br />").map_or(text, |i| &text[i + "<br />".len()..]);
+    let root: Value = serde_json::from_str(body).map_err(|_| Error::Failed(format!("{what}暂不可用")))?;
+    if s(&root, "status") != "1" {
+        return Err(Error::Failed(if s(&root, "mesg").is_empty() { format!("{what}暂不可用") } else { s(&root, "mesg") }));
+    }
+    Ok(root["data"].clone())
+}
+
+/// 接口里的通用表格 `{items:[表头], list:[{中文键:值}]}` → `{columns, rows}`；
+/// `drop` 里的表头不要，最多取 `max` 列
+fn table(t: &Value, max: usize, drop: &[&str]) -> Value {
+    let columns: Vec<&str> = t["items"].as_array().into_iter().flatten().map(|c| c.as_str().unwrap_or("")).filter(|c| !drop.contains(c)).take(max).collect();
+    json!({
+        "columns": columns,
+        "rows": t["list"].as_array().into_iter().flatten().map(|row| columns.iter().map(|c| s(row, c)).collect::<Vec<_>>()).collect::<Vec<_>>(),
+    })
+}
+
+/// 表格各行的 playerId，和 `rows` 一一对应（点球员名打开资料卡用）
+fn row_ids(t: &Value) -> Vec<String> {
+    t["list"].as_array().into_iter().flatten().map(|row| s(row, "playerId")).collect()
+}
+
+/// 球员资料卡：基本信息与生涯、季后赛、最近 5 场的表格
+pub fn parse_player(text: &str) -> Result<Value, Error> {
+    let d = zb_data(text, "球员资料")?;
+    let p = &d["player"];
+    let experience = s(p, "experience");
+    let info: Vec<Value> = [
+        ("号码", s(p, "jerseyNo")),
+        ("位置", s(p, "position")),
+        ("身高", s(p, "height")),
+        ("体重", s(p, "weight")),
+        ("国籍", s(p, "country")),
+        ("选秀", s(p, "draftYear")),
+        ("球龄", if experience.is_empty() { experience } else { format!("{experience} 年") }),
+        ("薪资", s(p, "salary")),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .map(|(k, v)| json!([k, v]))
+    .collect();
+    let named = |title: &str, t: &Value, max: usize| {
+        let mut v = table(t, max, &["球员"]);
+        v["title"] = json!(title);
+        v
+    };
+    Ok(json!({
+        "name": s(p, "displayName"),
+        "code": s(p, "playerCode"),
+        "team": s(p, "teamName"),
+        "info": info,
+        "tables": [
+            named("生涯场均", &d["career"]["average"], 17),
+            named("生涯总计", &d["career"]["total"], 20),
+            named("季后赛场均", &d["playoff"]["average"], 17),
+            named("最近 5 场", &d["recent5Games"], 10),
+        ],
+    }))
+}
+
+/// 球队资料：阵容、球员数据、伤病名单
+pub fn parse_team(text: &str) -> Result<Value, Error> {
+    let d = zb_data(text, "球队资料")?;
+    Ok(json!({
+        "name": s(&d["team"], "teamName"),
+        "city": s(&d["team"], "city"),
+        "roster": { "table": table(&d["player"]["info"], 8, &[]), "pids": row_ids(&d["player"]["info"]) },
+        "stats": { "table": table(&d["player"]["data"], 11, &[]), "pids": row_ids(&d["player"]["data"]) },
+        "injuries": table(&d["teamInjuries"], 8, &[]),
+    }))
+}
+
+/// 球员资料卡；`pid` 是直播吧的 playerId
+pub fn player(pid: &str) -> Result<Value, Error> {
+    parse_player(&get(&format!("{ZB_DATA}/nba_v2_player/player&playerId={pid}"), "https://data.zhibo8.cc/nbaData/player/")?)
+}
+
+/// 球队资料；`abbr` 是标准缩写
+pub fn team_info(abbr: &str) -> Result<Value, Error> {
+    let Some((_, id)) = ZB_TEAM_IDS.iter().find(|(a, _)| *a == abbr) else {
+        return Err(Error::Failed("不是 NBA 球队".into()));
+    };
+    parse_team(&get(&format!("{ZB_DATA}/nba_v2/team&teamId={id}"), "https://data.zhibo8.cc/nbaData/team/")?)
 }
 
 // ---------------- 转播渠道标注（直播吧首页赛程） ----------------
@@ -1321,6 +1423,8 @@ mod tests {
             "news": {"items": parse_news(&fixture("zb_news.html"))},
             "article": parse_article(&fixture("zb_article.html")).unwrap(),
             "recap": parse_recap(&fixture("zb_recap.html")).unwrap(),
+            "player": parse_player(&fixture("zb_player.txt")).unwrap(),
+            "team-info": parse_team(&fixture("zb_team.txt")).unwrap(),
             "schedule": {"games": parse_bifen(&fixture("bifen.json")).into_iter().map(|g| finish(g, 480)).collect::<Vec<_>>()},
             "team-schedule": {"team": {"abbr": "LAL", "name": "湖人"}, "recent": recent, "upcoming": upcoming},
         });
@@ -1435,6 +1539,39 @@ mod tests {
         assert!(one_day.windows(2).all(|w| w[0].unix <= w[1].unix), "按开球时间排序");
         assert!(within_days(games.clone(), et + 1, 1).is_empty());
         assert_eq!(within_days(games, et, 3).len(), 6);
+    }
+
+    #[test]
+    fn player_card_skips_php_notice_and_builds_tables() {
+        let card = parse_player(&fixture("zb_player.txt")).unwrap();
+        assert_eq!((card["name"].as_str(), card["code"].as_str(), card["team"].as_str()), (Some("卢卡·东契奇"), Some("Luka Doncic"), Some("湖人")));
+        assert!(card["info"].as_array().unwrap().contains(&json!(["号码", "77"])));
+        assert!(card["info"].as_array().unwrap().contains(&json!(["球龄", "8 年"])));
+        assert!(!card["info"].to_string().contains("位置"), "接口没给位置时不显示这一项");
+        let tables = card["tables"].as_array().unwrap();
+        assert_eq!(tables.iter().map(|t| t["title"].as_str().unwrap_or("")).collect::<Vec<_>>(), ["生涯场均", "生涯总计", "季后赛场均", "最近 5 场"]);
+        assert_eq!((tables[0]["columns"][0].as_str(), tables[0]["rows"].as_array().unwrap().len()), (Some("年度"), 2));
+        assert!(!tables[0]["columns"].to_string().contains("球员"), "每行都是同一个球员，这一列不要");
+        assert_eq!(tables[0]["rows"][0][0], "2026-2027");
+        assert_eq!(tables[3]["columns"].as_array().unwrap().len(), 10, "最近 5 场只取前 10 列");
+        assert_eq!(parse_player("<br />不是 JSON").unwrap_err().to_string(), "球员资料暂不可用");
+        assert_eq!(parse_player(r#"{"status":"0","mesg":"查询失败"}"#).unwrap_err().to_string(), "查询失败");
+    }
+
+    #[test]
+    fn team_info_lists_roster_with_player_ids() {
+        let info = parse_team(&fixture("zb_team.txt")).unwrap();
+        assert_eq!((info["name"].as_str(), info["city"].as_str()), (Some("湖人"), Some("洛杉矶")));
+        assert_eq!(info["roster"]["table"]["columns"], json!(["球员", "位置", "身高", "体重", "球号", "经验", "国家/地区", "当赛季薪资"]));
+        assert_eq!((info["roster"]["table"]["rows"].as_array().unwrap().len(), info["roster"]["pids"].as_array().unwrap().len()), (2, 2));
+        assert_eq!(info["roster"]["pids"], json!(["750273", "86770"]), "接口里 playerId 有时是数字，统一成字符串");
+        assert_eq!((info["stats"]["pids"][0].as_str(), info["stats"]["pids"].as_array().unwrap().len()), (Some("86764"), 2), "球员数据表里的东契奇是数字 id，也要统一成字符串");
+        assert_eq!(info["stats"]["table"]["rows"][0][0], "卢卡·东契奇");
+        assert_eq!(info["injuries"]["columns"], json!(["球员", "伤病", "日期", "状态"]));
+        // 30 队都有直播吧 id，和队名表对得上
+        assert_eq!(ZB_TEAM_IDS.len(), 30);
+        assert!(ZB_TEAM_IDS.iter().all(|(a, _)| !team_name(a).is_empty()));
+        assert_eq!(ZB_TEAM_IDS.iter().map(|(_, id)| *id).collect::<std::collections::HashSet<_>>().len(), 30);
     }
 
     #[test]
