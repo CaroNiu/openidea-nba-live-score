@@ -1,0 +1,25 @@
+Cargo.toml
+  s_be6a0df5a778d1::t_f006042f32def6 3
+plugin.toml
+  s_be6a0df5a778d1::t_3f18bff7d6d008 23,26
+  s_be6a0df5a778d1::t_b8ffdb7d5a4c5a 3-4,9-10
+  s_be6a0df5a778d1::t_68d44e1f5f2644 37,40
+Cargo.lock
+  s_be6a0df5a778d1::t_2f6f5c3de4c9c3 139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "62ce861f4b9307639bc780df6f690b126341d938",
+  "prompts": {},
+  "sessions": {
+    "s_be6a0df5a778d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "unknown"
+      },
+      "human_author": "Caro_Niu <43942296+caroniu@users.noreply.github.com>"
+    }
+  }
+}
