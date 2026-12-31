@@ -1,11 +1,13 @@
 id = "caro.nba-live-score"
 name = "NBA Live Score"
-version = "0.1.0"
-description = "在 OpenIDEA 里看 NBA：实时比分、文字直播 + 直播吧弹幕、球员技术统计、关注球队通知、状态栏比分。"
+version = "0.2.0"
+description = "在 OpenIDEA 里看 NBA：实时比分、文字直播 + 弹幕、技术统计、排名、数据王、资讯与战报、转播入口、分享图、关注球队通知。"
 authors = ["Caro_Niu"]
 homepage = "https://github.com/CaroNiu/openidea-nba-live-score"
 license = "MIT"
 change-notes = """
+0.2.0 — 新增：东西部排名、数据王（赛季榜 / 今日榜 / 未来赛程）、资讯、赛后战报、转播入口、分享图（比赛结束后自动带上战报）、球队资料与球员资料卡、每日提醒与圣诞大战提醒、休赛日预告、首启选队和设置页。
+为此新增了 ESPN、直播吧资讯 / 战报 / 数据等网络权限；复制分享图需要可选的剪贴板权限。
 0.1.0 — 首个 OpenIDEA 版本：比分、文字直播 + 弹幕、技术统计、关注球队通知、状态栏比分。
 """
 categories = ["tools", "other"]
@@ -18,10 +20,10 @@ activation = ["on-command:*", "on-view:nba", "on-schedule:60"]
 [capabilities]
 required = [
     "storage",
-    "net:*.qiumibao.com",               # 直播吧比分 / 文字直播 / 技术统计（bifen、dingshi、dc4pc、s 等子域名）
+    "net:*.qiumibao.com",               # 直播吧比分 / 文字直播 / 技术统计 / 数据王 / 转播标注（bifen、dingshi、dc4pc、s、stats 等子域名）
     "net:dan.zhibo8.cc",                # 直播吧弹幕
     "net:slamdunk.sports.sina.com.cn",  # 新浪 NBA 赛程与比分（直播吧缺数据时的兜底）
-    "net:site.web.api.espn.com",        # ESPN 东西部排名
+    "net:site.web.api.espn.com",        # ESPN 东西部排名与球队赛程
     "net:site.api.espn.com",            # ESPN 备用域名
     "net:www.zhibo8.com",               # 直播吧首页赛程里的转播频道标注
     "net:m.zhibo8.com",                 # 直播吧 NBA 资讯列表与文章正文
@@ -32,10 +34,10 @@ optional = ["clipboard"]
 
 [capabilities.reasons]
 "storage" = "保存关注的球队和通知开关。"
-"net:*.qiumibao.com" = "拉取直播吧的比分、文字直播和技术统计，插件的全部数据来自这里。"
+"net:*.qiumibao.com" = "拉取直播吧的比分、文字直播、技术统计、赛季数据王和未来赛程，插件的主要数据来自这里。"
 "net:dan.zhibo8.cc" = "读取直播吧的球迷弹幕（只读）。"
 "net:slamdunk.sports.sina.com.cn" = "直播吧拿不到数据时用新浪的赛程和比分兜底。"
-"net:site.web.api.espn.com" = "拉取 ESPN 的东西部排名。"
+"net:site.web.api.espn.com" = "拉取 ESPN 的东西部排名和各球队的赛程。"
 "net:site.api.espn.com" = "ESPN 的备用域名，主域名不可达时使用。"
 "net:www.zhibo8.com" = "读取直播吧首页的赛程，查看每场比赛由哪家官方平台转播。只读取频道标注，不访问任何直播流。"
 "net:m.zhibo8.com" = "读取直播吧的 NBA 资讯列表和文章正文（只读正文，不涉及评论）。"
