@@ -940,21 +940,27 @@ pub fn parse_article(html: &str) -> Result<Value, Error> {
     let body_end = html[body_start..].find("id=\"app\"").map_or(html.len(), |e| body_start + e);
     let body = &html[body_start..body_end];
     let time = body.find(TIME).and_then(|i| body[i + TIME.len()..].find('<').map(|e| body[i + TIME.len()..i + TIME.len() + e].trim().to_string())).unwrap_or_default();
-    let mut paragraphs = Vec::new();
-    let mut rest = body;
+    let paragraphs = paragraphs_in(body);
+    if paragraphs.is_empty() {
+        return Err(Error::Failed("文章正文解析为空".into()));
+    }
+    Ok(json!({ "title": title, "time": time, "paragraphs": paragraphs, "images": image_tags(body) }))
+}
+
+/// 一段 HTML 里所有 `<p>` 的文字（去标签、还原实体），跳过空段落
+fn paragraphs_in(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
     while let Some(at) = rest.find("<p").filter(|i| rest[i + 2..].starts_with(['>', ' '])) {
         let Some(tag_end) = rest[at..].find('>').map(|e| at + e) else { break };
         let text_end = rest[tag_end..].find("</p>").map_or(rest.len(), |e| tag_end + e);
         let text = plain(&rest[tag_end + 1..text_end]);
         if !text.is_empty() {
-            paragraphs.push(text);
+            out.push(text);
         }
         rest = &rest[text_end..];
     }
-    if paragraphs.is_empty() {
-        return Err(Error::Failed("文章正文解析为空".into()));
-    }
-    Ok(json!({ "title": title, "time": time, "paragraphs": paragraphs, "images": image_tags(body) }))
+    out
 }
 
 /// 正文里的图片块数量：只数带图片地址的 `img_wrap` 标签，样式表里的同名样式规则不算
@@ -983,6 +989,116 @@ pub fn news() -> Result<Value, Error> {
 /// 一篇文章；`path` 是 `news_path` 校验过的站内路径
 pub fn article(path: &str) -> Result<Value, Error> {
     parse_article(&get(&format!("{NEWS_ORIGIN}{NEWS_DIR}{path}"), NEWS_ORIGIN)?)
+}
+
+// ---------------- 赛后战报（直播吧） ----------------
+
+/// 页面里第一个「yyyy-MM-dd HH:mm」形式的时间
+fn first_datetime(html: &str) -> String {
+    let b = html.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    (0..b.len().saturating_sub(15))
+        .find(|&i| {
+            digits(i..i + 4)
+                && b[i + 4] == b'-'
+                && digits(i + 5..i + 7)
+                && b[i + 7] == b'-'
+                && digits(i + 8..i + 10)
+                && b[i + 10] == b' '
+                && digits(i + 11..i + 13)
+                && b[i + 13] == b':'
+                && digits(i + 14..i + 16)
+        })
+        .map(|i| html[i..i + 16].to_string())
+        .unwrap_or_default()
+}
+
+/// 球员条目里的得分（「巴雷特27分4板5助」→ 27）：后面紧跟「分」的数字里最大的那个
+fn points_of(stat: &str) -> u32 {
+    let chars: Vec<char> = stat.chars().collect();
+    let mut best = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == '分' {
+                best = best.max(chars[start..i].iter().collect::<String>().parse().unwrap_or(0));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    best
+}
+
+/// 球队数据行：「猛龙（13-19）：巴雷特27分4板5助、奎克利23分4板11助2断、…」。
+/// 不是这种形式（没有冒号、少于两项、不含「分」）返回 None
+fn team_line(text: &str) -> Option<Value> {
+    let (label, rest) = text.split_once('：').or_else(|| text.split_once(':'))?;
+    let label = label.trim();
+    if label.chars().count() > 16 {
+        return None;
+    }
+    let players: Vec<Value> = rest
+        .split('、')
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        // 条目形如「巴雷特27分4板5助」：开头不是数字的部分是球员名，其余是数据
+        .map(|e| {
+            let name = e.chars().take_while(|c| !c.is_ascii_digit()).collect::<String>();
+            json!({ "name": name.trim(), "stat": e[name.len()..].trim(), "points": points_of(e) })
+        })
+        .collect();
+    if players.len() < 2 || !rest.contains('分') {
+        return None;
+    }
+    let top = players.iter().map(|p| p["points"].as_u64().unwrap_or(0)).max().unwrap_or(0);
+    let (name, record) = match (label.find('（'), label.find('）')) {
+        (Some(a), Some(b)) if b > a => (label[..a].trim().to_string(), label[a + '（'.len_utf8()..b].to_string()),
+        _ => (label.to_string(), String::new()),
+    };
+    Some(json!({ "name": name, "record": record, "players": players.iter().map(|p| json!({ "name": p["name"], "stat": p["stat"], "top": p["points"].as_u64() == Some(top) && top > 0 })).collect::<Vec<_>>() }))
+}
+
+/// 解析战报文章：标题、发布时间、叙述段、两队球员数据（各队得分最高的球员带标记）
+pub fn parse_recap(html: &str) -> Result<Value, Error> {
+    let raw = html.find("<h1").and_then(|i| html[i..].find('>').and_then(|g| html[i + g..].find("</h1>").map(|e| plain(&html[i + g + 1..i + g + e])))).unwrap_or_default();
+    // 标题开头的表情等符号不要
+    let title = raw.trim_start_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let body = &html[html.find("tzhanbao").unwrap_or(0)..];
+    let texts = paragraphs_in(body);
+    // 「双方数据」或第一条球队数据行之前是叙述，之后是两队的数据
+    let split = texts
+        .iter()
+        .position(|t| ["球员数据", "双方数据", "数据"].contains(&t.trim_end_matches(['：', ':']).trim()) || team_line(t).is_some())
+        .unwrap_or(texts.len());
+    let (paragraphs, teams) = (&texts[..split], texts[split..].iter().filter_map(|t| team_line(t)).collect::<Vec<_>>());
+    if paragraphs.is_empty() && teams.is_empty() {
+        return Err(Error::Failed("该比赛暂无战报".into()));
+    }
+    Ok(json!({ "title": if title.is_empty() { "赛后战报".to_string() } else { title }, "time": first_datetime(html), "paragraphs": paragraphs, "teams": teams, "source": "直播吧" }))
+}
+
+/// 比赛元数据里的战报路径（`zhanbao_url`）；没有或不是站内路径返回 None
+pub fn recap_path(meta: &str) -> Option<String> {
+    let rest = &meta[meta.find("\"zhanbao_url\"")?..];
+    let after = &rest[rest.find(':')? + 1..];
+    let a = after.find('"')? + 1;
+    let b = after[a..].find('"')? + a;
+    let path = after[a..b].replace("\\/", "/");
+    (path.starts_with('/') && !path.contains("..")).then_some(path)
+}
+
+/// 赛后战报；比赛元数据里还没有战报地址（文章尚未发布）时返回 Null
+pub fn recap(zid: &str) -> Result<Value, Error> {
+    let meta = get(&format!("https://s.qiumibao.com/json/match/{zid}.htm"), ZB)?;
+    match recap_path(&meta) {
+        Some(path) => parse_recap(&get(&format!("https://news.zhibo8.com{path}"), ZB)?),
+        None => Ok(Value::Null),
+    }
 }
 
 #[cfg(test)]
@@ -1097,6 +1213,7 @@ mod tests {
             "leaders": {"season": "2026-27", "source": "直播吧", "cats": LEADER_CATS.iter().map(|(_, name)| json!({"name": name, "rows": parse_leaders(&fixture_json("zb_leaders.json"))})).collect::<Vec<_>>()},
             "news": {"items": parse_news(&fixture("zb_news.html"))},
             "article": parse_article(&fixture("zb_article.html")).unwrap(),
+            "recap": parse_recap(&fixture("zb_recap.html")).unwrap(),
         });
         std::fs::write(path, out.to_string()).unwrap();
     }
@@ -1247,5 +1364,26 @@ mod tests {
         assert_eq!(article["images"], 1);
         assert!(parse_article("<html><body>什么都没有</body></html>").is_err(), "没有正文时报错");
         assert_eq!(plain(" a &amp;lt; b <b>粗</b> "), "a &lt; b 粗");
+    }
+
+    #[test]
+    fn recap_splits_narrative_from_team_stats() {
+        let recap = parse_recap(&fixture("zb_recap.html")).unwrap();
+        assert_eq!(recap["title"], "猛龙送鹈鹕8连败 巴雷特27+5 奎克利23+11 锡安12分6犯");
+        assert_eq!(recap["time"], "2026-12-29 11:01");
+        assert_eq!(recap["paragraphs"].as_array().unwrap().len(), 2, "「双方数据」之前是叙述");
+        let teams = recap["teams"].as_array().unwrap();
+        assert_eq!((teams.len(), teams[0]["name"].as_str(), teams[0]["record"].as_str()), (2, Some("猛龙"), Some("13-19")));
+        let players = teams[0]["players"].as_array().unwrap();
+        assert_eq!((players[0]["name"].as_str(), players[0]["stat"].as_str(), players[0]["top"].as_bool()), (Some("巴雷特"), Some("27分4板5助"), Some(true)));
+        assert_eq!(players[1]["top"], json!(false), "只有全队得分最高的人高亮");
+        assert_eq!(teams[1]["name"], "鹈鹕");
+        // 元数据里的战报地址
+        assert_eq!(recap_path(r#"{"a":1,"zhanbao_url":"\/nba\/2026-12-29\/match1.htm","x":2}"#).as_deref(), Some("/nba/2026-12-29/match1.htm"));
+        assert_eq!(recap_path(r#"{"zhanbao_url":""}"#), None);
+        assert_eq!(recap_path(r#"{"home_id":"1"}"#), None);
+        assert_eq!(recap_path(r#"{"zhanbao_url":"..\/x.htm"}"#), None);
+        assert!(parse_recap(r#"<html><body><div class="tzhanbao"><h1>无</h1></div></body></html>"#).is_err(), "没有正文时报错");
+        assert_eq!(points_of("克莱13分3板，三分5中2"), 13);
     }
 }

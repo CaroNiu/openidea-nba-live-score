@@ -37,7 +37,7 @@
   const state = {
     offset: 0, todayEt: '', et: '', games: [], game: null,
     followed: [], notify: true, auto: true, prefs: {},
-    danmuOn: false, boxOn: false, danmuAfter: 0,
+    danmuOn: false, boxOn: false, recapOn: false, danmuAfter: 0,
   };
   // 30 队按分区排列：选队时每行一个分区
   const DIVISIONS = [
@@ -599,6 +599,9 @@
     $('#plays').replaceChildren();
     $('#danmu').replaceChildren();
     $('#box').replaceChildren();
+    $('#recap').replaceChildren();
+    // 战报只在比赛结束后才有
+    $('#recapBtn').classList.toggle('hidden', game.status !== 'finished');
     showTab('live');
     renderLiveTitle();
     await Promise.all([refreshLive(), refreshExtras()]);
@@ -650,7 +653,7 @@
   }
 
   async function refreshExtras() {
-    await Promise.all([refreshDanmu(), refreshBox()]);
+    await Promise.all([refreshDanmu(), refreshBox(), refreshRecap()]);
   }
 
   function addDanmu(item) {
@@ -763,6 +766,35 @@
     }
   }
 
+  // ---------- 赛后战报 ----------
+  function renderRecap(data) {
+    const node = $('#recap');
+    if (!data) {
+      node.replaceChildren(el('div', 'empty', '战报还没有发布，稍后再点「战报」看看'));
+      return;
+    }
+    node.replaceChildren(el('h3', '', data.title), el('div', 'time', `${data.source} · ${data.time}`));
+    data.paragraphs.forEach((text) => node.append(el('p', '', text)));
+    // 两队球员数据：各队得分最高的人高亮
+    data.teams.forEach((team) => {
+      node.append(el('h4', '', team.record ? `${team.name}（${team.record}）` : team.name));
+      const chips = el('div', 'chips');
+      team.players.forEach((p) => chips.append(el('span', 'chip' + (p.top ? ' top' : ''), `${p.name} ${p.stat}`)));
+      node.append(chips);
+    });
+  }
+
+  async function refreshRecap() {
+    const game = state.game;
+    if (!state.recapOn || !game) return;
+    try {
+      const data = await rpc('recap', ref(game));
+      if (state.game === game) renderRecap(data);
+    } catch (e) {
+      if (state.game === game) $('#recap').replaceChildren(el('div', 'empty', e.message));
+    }
+  }
+
   // ---------- 定时刷新（每 15 秒一拍：直播页每拍刷新，比分页隔拍刷新） ----------
   let ticks = 0;
   async function tick() {
@@ -855,14 +887,20 @@
       if (newsState.current) rpc('open-url', { url: newsState.current.url }).catch(() => {});
     });
 
-    const toggle = (button, flag, on, off) => button.addEventListener('click', async () => {
-      state[flag] = !state[flag];
-      button.classList.toggle('on', state[flag]);
-      document.getElementById(flag === 'danmuOn' ? 'danmu' : 'box').classList.toggle('hidden', !state[flag]);
-      if (state[flag]) { await on(); } else { off(); }
-    });
-    toggle($('#danmuBtn'), 'danmuOn', refreshDanmu, () => { $('#danmu').replaceChildren(); state.danmuAfter = 0; });
-    toggle($('#boxBtn'), 'boxOn', refreshBox, () => $('#box').replaceChildren());
+    // 直播页的三个可开关面板：按钮 id 是「面板名 + Btn」
+    const PANES = { boxOn: refreshBox, recapOn: refreshRecap, danmuOn: refreshDanmu };
+    const setPane = (flag, on) => {
+      // 左栏的「技术统计」和「战报」共用位置：打开一个就关掉另一个
+      if (on && flag !== 'danmuOn') Object.keys(PANES).filter((k) => k !== 'danmuOn' && k !== flag).forEach((other) => setPane(other, false));
+      state[flag] = on;
+      const pane = document.getElementById(flag.slice(0, -2));
+      $(`#${pane.id}Btn`).classList.toggle('on', on);
+      pane.classList.toggle('hidden', !on);
+      if (on) PANES[flag]();
+      else pane.replaceChildren();
+      if (!on && flag === 'danmuOn') state.danmuAfter = 0;
+    };
+    Object.keys(PANES).forEach((flag) => $(`#${flag.slice(0, -2)}Btn`).addEventListener('click', () => setPane(flag, !state[flag])));
 
     $('#games').addEventListener('click', (event) => {
       const target = event.target.closest('button');
