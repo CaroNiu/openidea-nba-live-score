@@ -51,8 +51,10 @@
       <div class="tabs">
         <button class="subtab on" data-leaders="season">赛季榜</button>
         <button class="subtab" data-leaders="today">今日榜</button>
+        <button class="subtab" data-leaders="schedule">赛程</button>
       </div>
       <span id="leadersStatus" class="status"></span>
+      <label class="opt hidden" id="followOnlyWrap" title="只显示有关注球队参加的比赛"><input type="checkbox" id="followOnly">只看关注球队</label>
       <span class="grow"></span>
       <button id="leadersRefresh">刷新</button>
     </div>
@@ -110,6 +112,14 @@
       <div id="watchLinks"></div>
       <p class="muted small">本插件只提供官方平台的入口，不提供任何直播流；场次是否免费转播以平台页面为准。</p>
       <div class="dialog-actions"><button id="watchClose">关闭</button></div>
+    </div>
+  </div>
+
+  <div id="team" class="modal hidden">
+    <div class="dialog">
+      <div id="teamTitle" class="dialog-title"></div>
+      <div id="teamBody"></div>
+      <div class="dialog-actions"><button id="teamClose">关闭</button></div>
     </div>
   </div>
 

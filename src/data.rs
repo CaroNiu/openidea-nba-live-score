@@ -680,6 +680,11 @@ const ESPN_HOSTS: [&str; 2] = ["https://site.web.api.espn.com", "https://site.ap
 /// ESPN 的球队缩写与本插件标准缩写不同的 5 队
 const ESPN_ABBR: &[(&str, &str)] = &[("NO", "NOP"), ("GS", "GSW"), ("UTAH", "UTA"), ("SA", "SAS"), ("NY", "NYK")];
 
+/// ESPN 的球队缩写 → 本插件的标准缩写
+fn standard_abbr(raw: &str) -> String {
+    ESPN_ABBR.iter().find(|(e, _)| *e == raw).map(|(_, a)| (*a).to_string()).unwrap_or_else(|| raw.to_string())
+}
+
 /// 标准缩写 → 中文队名；不是 NBA 球队返回空串
 pub fn team_name(abbr: &str) -> &'static str {
     TEAMS.iter().find(|(a, _)| *a == abbr).map(|(_, n)| *n).unwrap_or("")
@@ -717,9 +722,8 @@ pub fn parse_standings(root: &Value) -> (Vec<Standing>, Vec<Standing>) {
             _ => continue,
         };
         for (i, entry) in child["standings"]["entries"].as_array().into_iter().flatten().enumerate() {
-            let raw = s(&entry["team"], "abbreviation");
-            let standard = ESPN_ABBR.iter().find(|(e, _)| *e == raw).map(|(_, a)| *a).unwrap_or(raw.as_str());
-            let name = team_name(standard);
+            let standard = standard_abbr(&s(&entry["team"], "abbreviation"));
+            let name = team_name(&standard);
             if name.is_empty() {
                 continue;
             }
@@ -732,7 +736,7 @@ pub fn parse_standings(root: &Value) -> (Vec<Standing>, Vec<Standing>) {
                 .unwrap_or(0.0);
             let seed = stat("playoffSeed").parse::<u32>().ok().filter(|v| (1..=30).contains(v)).unwrap_or(i as u32 + 1);
             conference.push(Standing {
-                abbr: standard.into(),
+                abbr: standard.clone(),
                 name: name.into(),
                 wins: stat("wins").parse().unwrap_or(0),
                 losses: stat("losses").parse().unwrap_or(0),
@@ -765,6 +769,108 @@ pub fn standings() -> Result<Value, Error> {
         }
     }
     Err(last)
+}
+
+// ---------------- 球队赛程（ESPN）与未来赛程（直播吧） ----------------
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ScheduleGame {
+    /// 开球时刻（Unix 秒）
+    pub t: i64,
+    /// 本队是否主场
+    pub home: bool,
+    pub opp_abbr: String,
+    pub opp_name: String,
+    /// 本队、对手的得分（没打完为 0）
+    pub my: u32,
+    pub opp: u32,
+    /// pre / in / post
+    pub state: String,
+    /// 已结束的比赛：本队是否获胜
+    pub win: Option<bool>,
+}
+
+/// ISO 时刻 "2027-04-12T00:30Z" → Unix 秒
+pub fn iso_unix(text: &str) -> Option<i64> {
+    let (date, time) = text.split_once('T')?;
+    let d: Vec<&str> = date.split('-').collect();
+    let (h, m) = time.get(..5)?.split_once(':')?;
+    Some(days_from_civil(d[0].parse().ok()?, d[1].parse().ok()?, d[2].parse().ok()?) * 86400 + h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
+}
+
+/// 解析 ESPN 的球队赛程：返回 (最近 5 场已结束的，新的在前；未来 5 场，近的在前)
+pub fn parse_team_schedule(root: &Value, abbr: &str) -> (Vec<ScheduleGame>, Vec<ScheduleGame>) {
+    let mut games = Vec::new();
+    for event in root["events"].as_array().into_iter().flatten() {
+        let comps = event["competitions"][0]["competitors"].as_array().into_iter().flatten().collect::<Vec<_>>();
+        let mine = |c: &Value| standard_abbr(&s(&c["team"], "abbreviation")) == abbr;
+        let Some(me) = comps.iter().find(|c| mine(c)) else { continue };
+        let Some(other) = comps.iter().find(|c| !mine(c)) else { continue };
+        let Some(t) = iso_unix(&s(event, "date")) else { continue };
+        let opp_abbr = standard_abbr(&s(&other["team"], "abbreviation"));
+        let state = s(&event["competitions"][0]["status"]["type"], "state");
+        games.push(ScheduleGame {
+            t,
+            home: s(me, "homeAway") == "home",
+            opp_name: team_name(&opp_abbr).to_string(),
+            opp_abbr,
+            my: s(&me["score"], "displayValue").parse().unwrap_or(0),
+            opp: s(&other["score"], "displayValue").parse().unwrap_or(0),
+            win: (state == "post").then(|| me["winner"].as_bool().unwrap_or(false)),
+            state,
+        });
+    }
+    let mut past: Vec<_> = games.iter().filter(|g| g.state == "post").cloned().collect();
+    past.sort_by_key(|g| std::cmp::Reverse(g.t));
+    past.truncate(5);
+    let mut upcoming: Vec<_> = games.into_iter().filter(|g| g.state != "post").collect();
+    upcoming.sort_by_key(|g| g.t);
+    upcoming.truncate(5);
+    (past, upcoming)
+}
+
+/// 某支球队（标准缩写）的最近 5 场与未来 5 场；主域名失败时换备用域名
+pub fn team_schedule(abbr: &str) -> Result<Value, Error> {
+    let espn = ESPN_ABBR.iter().find(|(_, a)| *a == abbr).map(|(e, _)| *e).unwrap_or(abbr).to_lowercase();
+    let mut last = Error::Failed("ESPN 球队赛程暂不可用".into());
+    for host in ESPN_HOSTS {
+        match get_json(&format!("{host}/apis/site/v2/sports/basketball/nba/teams/{espn}/schedule"), "https://www.espn.com/") {
+            Ok(root) => {
+                let (recent, upcoming) = parse_team_schedule(&root, abbr);
+                return Ok(json!({ "team": { "abbr": abbr, "name": team_name(abbr) }, "recent": recent, "upcoming": upcoming }));
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// 只留美东日期落在 `from_days` 起 `days` 天之内的比赛，按开球时间排序并按直播吧 id 去重
+pub fn within_days(mut games: Vec<Game>, from_days: i64, days: i64) -> Vec<Game> {
+    games.retain(|g| {
+        let et = eastern_days(g.unix);
+        et >= from_days && et < from_days + days
+    });
+    games.sort_by_key(|g| g.unix);
+    games.dedup_by(|a, b| a.zid == b.zid);
+    games
+}
+
+/// 美东日期 `from_days` 起 `days` 天的赛程。直播吧的比分列表按北京日期组织，
+/// 一个美东日期的比赛分布在北京日期当天和次日，所以要多取一天
+pub fn schedule(from_days: i64, days: i64, tz_min: i32) -> Result<Vec<Game>, Error> {
+    let (mut games, mut first_error) = (Vec::new(), None);
+    for d in from_days..=from_days + days {
+        match get(&format!("https://bifen.qiumibao.com/json/{}/list.htm", ymd(d)), ZB).map(|body| parse_bifen(&body)) {
+            Ok(mut list) => games.append(&mut list),
+            Err(e) => first_error = first_error.or(Some(e)),
+        }
+    }
+    let games = within_days(games, from_days, days);
+    if games.is_empty() {
+        return Err(first_error.unwrap_or_else(|| Error::Failed("这几天没有赛程".into())));
+    }
+    Ok(games.into_iter().map(|g| finish(g, tz_min)).collect())
 }
 
 // ---------------- 转播渠道标注（直播吧首页赛程） ----------------
@@ -1202,6 +1308,7 @@ mod tests {
     fn dump_wire_fixtures() {
         let Ok(path) = std::env::var("NBA_WEB_DUMP") else { return };
         let (east, west) = parse_standings(&fixture_json("espn_standings.json"));
+        let (recent, upcoming) = parse_team_schedule(&fixture_json("espn_team_schedule.json"), "LAL");
         let out = json!({
             "scores": {"et": "2026-12-28", "games": parse_sina(&fixture("sina.jsonp"))},
             "plays": {"plays": build_plays(&fixture_json("dingshi_block.json").as_array().unwrap(), 480)},
@@ -1214,6 +1321,8 @@ mod tests {
             "news": {"items": parse_news(&fixture("zb_news.html"))},
             "article": parse_article(&fixture("zb_article.html")).unwrap(),
             "recap": parse_recap(&fixture("zb_recap.html")).unwrap(),
+            "schedule": {"games": parse_bifen(&fixture("bifen.json")).into_iter().map(|g| finish(g, 480)).collect::<Vec<_>>()},
+            "team-schedule": {"team": {"abbr": "LAL", "name": "湖人"}, "recent": recent, "upcoming": upcoming},
         });
         std::fs::write(path, out.to_string()).unwrap();
     }
@@ -1299,6 +1408,33 @@ mod tests {
         assert_eq!(east[2].streak, "L11");
         // 马刺在 ESPN 里的缩写是 SA，要换成标准缩写 SAS
         assert_eq!((west[0].abbr.as_str(), west[0].name.as_str()), ("SAS", "马刺"));
+    }
+
+    #[test]
+    fn team_schedule_splits_recent_and_upcoming() {
+        let (recent, upcoming) = parse_team_schedule(&fixture_json("espn_team_schedule.json"), "LAL");
+        assert_eq!((recent.len(), upcoming.len()), (3, 2));
+        let last = &recent[0];
+        assert_eq!((last.opp_abbr.as_str(), last.opp_name.as_str(), last.home, last.my, last.opp, last.win), ("UTA", "爵士", false, 132, 123, Some(true)));
+        assert_eq!((recent[1].opp_abbr.as_str(), upcoming[0].opp_abbr.as_str(), upcoming[0].opp_name.as_str()), ("LAC", "NOP", "鹈鹕"), "ESPN 的缩写换成标准缩写");
+        assert_eq!((upcoming[0].t, upcoming[1].t), (iso_unix("2027-01-01T01:00Z").unwrap(), iso_unix("2027-01-03T01:00Z").unwrap()));
+        assert_eq!(iso_unix("2026-12-31T16:00Z"), Some(beijing_unix("2027-01-01", "00:00").unwrap()), "同一时刻的两种写法");
+    }
+
+    #[test]
+    fn schedule_keeps_only_the_requested_days() {
+        // 样本是北京 12-29（= 美东 12-28）的 3 场比赛；贴两遍验证去重，再把日期改掉造出北京 12-31（= 美东 12-30）的 3 场
+        let mut games = parse_bifen(&fixture("bifen.json"));
+        assert_eq!(games.len(), 3);
+        games.extend(parse_bifen(&fixture("bifen.json")));
+        games.extend(parse_bifen(&fixture("bifen.json").replace("2026-12-29", "2026-12-31")));
+        let et = days_from_civil(2026, 12, 28);
+        let one_day = within_days(games.clone(), et, 1);
+        assert_eq!(one_day.len(), 3, "只留美东 12-28 的那 3 场，并按 id 去重");
+        assert!(one_day.iter().all(|g| g.et == "2026-12-28"));
+        assert!(one_day.windows(2).all(|w| w[0].unix <= w[1].unix), "按开球时间排序");
+        assert!(within_days(games.clone(), et + 1, 1).is_empty());
+        assert_eq!(within_days(games, et, 3).len(), 6);
     }
 
     #[test]

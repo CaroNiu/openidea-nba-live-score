@@ -557,7 +557,8 @@
         if (zone) frag.append(el('div', 'zone', zone));
       }
       const row = el('div', 'srow' + (t.seed > 10 ? ' out' : ''));
-      row.title = `主场 ${t.home}　客场 ${t.away}　近 10 场 ${t.last10}${t.gb && t.gb !== '-' ? `　胜差 ${t.gb}` : ''}`;
+      row.title = `主场 ${t.home}　客场 ${t.away}　近 10 场 ${t.last10}${t.gb && t.gb !== '-' ? `　胜差 ${t.gb}` : ''}　（点开查看赛程）`;
+      row.addEventListener('click', () => openTeamSchedule(t.abbr, t.name));
       row.append(
         el('span', 'rank', String(t.seed)),
         el('span', 'abbr', t.abbr),
@@ -593,7 +594,64 @@
 
   // ---------- 数据王 ----------
   // 赛季榜半天内的变化可以忽略；今日榜跟着比分页当前显示的日期走
-  const leadersState = { kind: 'season', season: null, at: 0, today: null, todayEt: '' };
+  const leadersState = { kind: 'season', season: null, at: 0, today: null, todayEt: '', schedule: null };
+
+  // 赛程子页：未来 7 天的比赛，按美东日期分组，点一行就打开那场比赛
+  function renderSchedule(games) {
+    const body = $('#leadersBody');
+    body.replaceChildren();
+    if (!games.length) {
+      body.append(el('div', 'empty', '这 7 天里没有比赛'));
+      return;
+    }
+    let date = null;
+    games.forEach((g) => {
+      if (g.et !== date) {
+        date = g.et;
+        body.append(el('div', 'zone', monthDay(date)));
+      }
+      const row = el('div', 'sch');
+      row.title = '点开查看这场比赛';
+      row.append(el('span', 't', g.start), el('span', 'abbr', g.aabbr), el('span', 'name', g.away), el('span', 'at', '@'), el('span', 'abbr', g.habbr), el('span', 'name', g.home));
+      row.append(el('span', 'score', g.status === 'scheduled' ? '' : `${g.away_score}-${g.home_score}`));
+      row.addEventListener('click', () => openGameKey(`${g.id}|${g.et}`));
+      body.append(row);
+    });
+  }
+
+  const localDate = (unix) => {
+    const d = new Date(unix * 1000);
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+  };
+  const localTime = (unix) => {
+    const d = new Date(unix * 1000);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
+  // 球队赛程：最近 5 场（已结束）和未来 5 场
+  async function openTeamSchedule(team, name) {
+    $('#teamTitle').textContent = `${name} · 赛程`;
+    const body = $('#teamBody');
+    body.replaceChildren(el('div', 'empty', '加载中…'));
+    $('#team').classList.remove('hidden');
+    try {
+      const data = await rpc('team-schedule', { team });
+      body.replaceChildren();
+      [['最近 5 场', data.recent], ['未来 5 场', data.upcoming]].forEach(([title, games]) => {
+        body.append(el('h4', '', title));
+        if (!games.length) body.append(el('div', 'muted small', '暂无'));
+        games.forEach((g) => {
+          const row = el('div', 'trow');
+          row.append(el('span', 't', `${localDate(g.t)}${g.state === 'post' ? '' : ' ' + localTime(g.t)}`), el('span', 'match', `${g.home ? 'vs' : '@'} ${g.opp_name}`));
+          if (g.state === 'post') row.append(el('span', 'score', `${g.my}-${g.opp}`), el('span', g.win ? 'w' : 'l', g.win ? '胜' : '负'));
+          else if (g.state === 'in') row.append(el('span', 'w', '进行中'));
+          body.append(row);
+        });
+      });
+    } catch (e) {
+      body.replaceChildren(el('div', 'empty', '加载失败：' + e.message));
+    }
+  }
 
   function renderLeaders(cats, note) {
     const status = $('#leadersStatus');
@@ -646,13 +704,22 @@
         }
         const data = leadersState.season;
         renderLeaders(data.cats.map((c) => [c.name, c.rows]), `${data.season} 赛季 · ${data.source}`);
-      } else {
+      } else if (leadersState.kind === 'today') {
         if (force || leadersState.todayEt !== state.et) {
           status.textContent = '加载中…';
           leadersState.today = await todayLeaders();
           leadersState.todayEt = state.et;
         }
         renderLeaders(leadersState.today, `${state.et} · 直播吧`);
+      } else {
+        if (force || !leadersState.schedule || Date.now() - leadersState.at > STANDINGS_TTL_MS) {
+          status.textContent = '加载中…';
+          leadersState.schedule = (await rpc('schedule')).games;
+          leadersState.at = Date.now();
+        }
+        const followedOnly = state.prefs.scheduleFollowOnly && state.followed.length;
+        renderSchedule(leadersState.schedule.filter((g) => !followedOnly || isFollowed(g.home) || isFollowed(g.away)));
+        status.textContent = '未来 7 天 · 北京时间 · 直播吧';
       }
     } catch (e) {
       $('#leadersBody').replaceChildren(el('div', 'empty', '加载失败：' + e.message));
@@ -1010,12 +1077,23 @@
       renderStandings();
     }));
     $('#standingsRefresh').addEventListener('click', () => loadStandings(true));
-    document.querySelectorAll('#leaders .subtab').forEach((b) => b.addEventListener('click', () => {
-      leadersState.kind = b.dataset.leaders;
-      document.querySelectorAll('#leaders .subtab').forEach((x) => x.classList.toggle('on', x === b));
+    const setLeadersKind = (kind) => {
+      leadersState.kind = kind;
+      document.querySelectorAll('#leaders .subtab').forEach((x) => x.classList.toggle('on', x.dataset.leaders === kind));
+      // 赛程子页是一列日期分组的列表，不是榜单网格
+      $('#leadersBody').classList.toggle('schedule', kind === 'schedule');
+      $('#followOnlyWrap').classList.toggle('hidden', kind !== 'schedule');
+      $('#followOnly').checked = !!state.prefs.scheduleFollowOnly;
       loadLeaders(false);
-    }));
+    };
+    document.querySelectorAll('#leaders .subtab').forEach((b) => b.addEventListener('click', () => setLeadersKind(b.dataset.leaders)));
+    $('#followOnly').addEventListener('change', async (event) => {
+      await savePref('scheduleFollowOnly', event.target.checked);
+      loadLeaders(false);
+    });
     $('#leadersRefresh').addEventListener('click', () => loadLeaders(true));
+    $('#teamClose').addEventListener('click', () => $('#team').classList.add('hidden'));
+    $('#team').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
     $('#newsRefresh').addEventListener('click', () => loadNews(true));
     $('#newsBack').addEventListener('click', () => showArticlePanel(null));
     $('#newsOpen').addEventListener('click', () => {

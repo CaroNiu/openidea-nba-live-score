@@ -43,7 +43,7 @@ fn notify_on() -> bool {
 }
 
 /// 网页可以修改的选项（关注球队和通知开关各有自己的存储项）
-const PREF_KEYS: &[&str] = &["onboarded", "shareTheme", "watermark"];
+const PREF_KEYS: &[&str] = &["onboarded", "shareTheme", "watermark", "scheduleFollowOnly"];
 
 fn prefs() -> Value {
     host::storage::get("prefs").ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_else(|| json!({}))
@@ -154,6 +154,21 @@ impl Nba {
 
     fn standings(&mut self) -> R {
         data::standings()
+    }
+
+    /// 某支球队最近 5 场与未来 5 场
+    fn team_schedule(&mut self, msg: &Value) -> R {
+        let team = field(msg, "team");
+        if data::team_name(&team).is_empty() {
+            return Err(failed("不是 NBA 球队"));
+        }
+        data::team_schedule(&team)
+    }
+
+    /// 比分页当天起 7 天的赛程
+    fn schedule(&mut self) -> R {
+        let from = data::eastern_date_of_local(local_today(self.tz_min), self.tz_min);
+        Ok(json!({ "games": data::schedule(from, 7, self.tz_min)? }))
     }
 
     /// 某场比赛由哪家平台转播（直播吧首页的频道标注）
@@ -364,7 +379,7 @@ impl Views for Nba {
         };
         let (id, op) = (msg["id"].clone(), msg["op"].as_str().unwrap_or("").to_string());
         // 取数要联网，可能超过单次调用 5 秒的预算：开一个后台任务把上限提到 60 秒（纯设置的读写不开，免得状态栏闪一下）
-        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch" | "leaders" | "news" | "article" | "recap");
+        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch" | "leaders" | "news" | "article" | "recap" | "schedule" | "team-schedule");
         let _task = needs_network.then(|| host::begin_task("NBA Live Score", false));
         let reply: R = match op.as_str() {
             "hello" => self.hello(&msg),
@@ -377,6 +392,8 @@ impl Views for Nba {
             // 只取站内的文章路径，页面发来的链接先校验
             "article" => data::article(data::news_path(&field(&msg, "url")).ok_or_else(|| failed("不是本站的文章链接"))?),
             "recap" => data::recap(&self.zid(&msg)?),
+            "schedule" => self.schedule(),
+            "team-schedule" => self.team_schedule(&msg),
             "live" => self.live(&msg),
             "danmu" => self.danmu(&msg),
             "box" => self.boxscore(&msg),
