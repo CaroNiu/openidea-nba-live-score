@@ -1,0 +1,37 @@
+README.md
+  s_be6a0df5a778d1::t_2fb33528c690a0 13
+src/lib.rs
+  s_be6a0df5a778d1::t_3090cd39017298 367
+  s_be6a0df5a778d1::t_50e9c768986b08 375
+web/index.html
+  s_be6a0df5a778d1::t_39df14e2bd9fcc 13
+  s_be6a0df5a778d1::t_d983fc0e89bbff 48-60
+src/data.rs
+  s_be6a0df5a778d1::t_bbe28bb85f9fca 834-874
+  s_be6a0df5a778d1::t_42d954d4f0dc94 1091-1103
+  s_be6a0df5a778d1::t_c9cd454a456c3e 984
+web/style.css
+  s_be6a0df5a778d1::t_d34dbd082587fb 83-95
+web/app.js
+  s_be6a0df5a778d1::t_d6549ccf1035ac 73
+  s_be6a0df5a778d1::t_7808ba21990e47 773,775,779-784
+  s_be6a0df5a778d1::t_1df729ec896173 458-527
+src/testdata/zb_leaders.json
+  s_be6a0df5a778d1::t_44bce9514dc1e6 1-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c81d92169ba4c4adac6fff33ef8e356f833cfb4",
+  "prompts": {},
+  "sessions": {
+    "s_be6a0df5a778d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c96563ca-5805-4c77-806c-cfeb4f6f3e83",
+        "model": "glm-5.4"
+      },
+      "human_author": "Caro_Niu <43942296+caroniu@users.noreply.github.com>"
+    }
+  }
+}
