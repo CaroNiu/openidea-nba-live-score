@@ -758,19 +758,25 @@ pub fn parse_standings(root: &Value) -> (Vec<Standing>, Vec<Standing>) {
     (east, west)
 }
 
-/// 当前赛季的东西部排名；主域名失败时换备用域名
-pub fn standings() -> Result<Value, Error> {
+/// 当前赛季的东西部排名 (东部, 西部, 赛季名)；主域名失败时换备用域名
+pub fn standings_board() -> Result<(Vec<Standing>, Vec<Standing>, String), Error> {
     let mut last = Error::Failed("ESPN 排名暂不可用".into());
     for host in ESPN_HOSTS {
         match get_json(&format!("{host}/apis/v2/sports/basketball/nba/standings"), "https://www.espn.com/") {
             Ok(root) => {
                 let (east, west) = parse_standings(&root);
-                return Ok(json!({ "season": s(&root["season"], "displayName"), "east": east, "west": west }));
+                return Ok((east, west, s(&root["season"], "displayName")));
             }
             Err(e) => last = e,
         }
     }
     Err(last)
+}
+
+/// 网页用的排名
+pub fn standings() -> Result<Value, Error> {
+    let (east, west, season) = standings_board()?;
+    Ok(json!({ "season": season, "east": east, "west": west }))
 }
 
 // ---------------- 球队赛程（ESPN）与未来赛程（直播吧） ----------------
@@ -973,6 +979,76 @@ pub fn team_info(abbr: &str) -> Result<Value, Error> {
         return Err(Error::Failed("不是 NBA 球队".into()));
     };
     parse_team(&get(&format!("{ZB_DATA}/nba_v2/team&teamId={id}"), "https://data.zhibo8.cc/nbaData/team/")?)
+}
+
+// ---------------- 每日提醒：晨间简报与圣诞大战 ----------------
+
+/// 通知里的一行比赛。未开赛：「08:30 鹈鹕 @ 猛龙」；进行中和已结束的带上比分
+pub fn game_line(g: &Game) -> String {
+    match g.status.as_str() {
+        "scheduled" => format!("{} {} @ {}", g.start, g.away, g.home),
+        "in_progress" => format!("进行中 {} {}-{} {}", g.away, g.away_score, g.home_score, g.home),
+        _ => format!("{} {}-{} {}", g.away, g.away_score, g.home_score, g.home),
+    }
+}
+
+/// 关注球队的晨间简报：(标题, 正文)。今天有比赛用「今日赛程」做标题，否则用「昨日战报」；
+/// 两天都没有关注球队的比赛时返回 None
+pub fn briefing(today: &[Game], yesterday: &[Game]) -> Option<(String, String)> {
+    let mut sections: Vec<(&str, Vec<String>)> = Vec::new();
+    if !today.is_empty() {
+        sections.push(("今日赛程", today.iter().map(game_line).collect()));
+    }
+    let results: Vec<String> = yesterday.iter().filter(|g| g.status == "finished").map(game_line).collect();
+    if !results.is_empty() {
+        sections.push(("昨日战报", results));
+    }
+    let ((first, lines), _) = sections.split_first()?;
+    let title = if *first == "今日赛程" { format!("🏀 今日赛程 · {} 场", lines.len()) } else { "🏀 昨日战报".to_string() };
+    let body = sections.iter().map(|(name, lines)| format!("{name}：\n{}", lines.join("\n"))).collect::<Vec<_>>().join("\n\n");
+    Some((title, body))
+}
+
+/// ESPN 的连胜字段：「W5」→ ('W', 5)；空串或格式不对 → (' ', 0)
+pub fn streak(text: &str) -> (char, u32) {
+    let dir = text.chars().next().unwrap_or(' ');
+    (dir, text.get(1..).and_then(|rest| rest.parse().ok()).unwrap_or(0))
+}
+
+/// 圣诞大战提醒的三步：比赛日前一天发「明日开打」，当天发「今日赛程」，之后第一个比赛日发「战报」
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Xmas {
+    Eve,
+    Day,
+    Results,
+}
+
+/// 今天（美东日期 `et_days`，用户当地时刻 `local_hm`）该发哪一步圣诞提醒；不到时候返回 None。
+/// 圣诞大战固定在美东 12 月 25 日。「战报」那一步之后的比赛日不一定紧接着（可能休赛），
+/// 所以 26 日到 30 日都返回 Results，由调用方确认当天确实有比赛后再发
+pub fn christmas_step(et_days: i64, local_hm: &str) -> Option<Xmas> {
+    let (_, m, d) = civil_from_days(et_days);
+    match (m, d) {
+        (12, 24) if local_hm >= "15:00" => Some(Xmas::Eve),
+        (12, 25) => Some(Xmas::Day),
+        (12, 26..=30) => Some(Xmas::Results),
+        _ => None,
+    }
+}
+
+/// 圣诞大战的提醒文案；`games` 是美东 12 月 25 日的比赛
+pub fn christmas_notice(step: Xmas, games: &[Game]) -> Option<(String, String)> {
+    if games.is_empty() {
+        return None;
+    }
+    Some(match step {
+        Xmas::Eve | Xmas::Day => {
+            let when = if step == Xmas::Eve { "明日" } else { "今日" };
+            let lines: Vec<String> = games.iter().map(|g| format!("{} {} @ {}", g.start, g.away, g.home)).collect();
+            (format!("🎄 {when}圣诞大战 · {} 场", games.len()), lines.join("\n"))
+        }
+        Xmas::Results => ("🎄 圣诞大战战报".to_string(), games.iter().map(game_line).collect::<Vec<_>>().join("\n")),
+    })
 }
 
 // ---------------- 转播渠道标注（直播吧首页赛程） ----------------
@@ -1572,6 +1648,42 @@ mod tests {
         assert_eq!(ZB_TEAM_IDS.len(), 30);
         assert!(ZB_TEAM_IDS.iter().all(|(a, _)| !team_name(a).is_empty()));
         assert_eq!(ZB_TEAM_IDS.iter().map(|(_, id)| *id).collect::<std::collections::HashSet<_>>().len(), 30);
+    }
+
+    #[test]
+    fn briefing_lists_today_then_yesterday() {
+        let g = |status: &str, start: &str, hs: u32, vs: u32| Game {
+            status: status.into(), start: start.into(), home: "猛龙".into(), away: "鹈鹕".into(), home_score: hs, away_score: vs, ..Default::default()
+        };
+        assert_eq!(briefing(&[], &[]), None, "两天都没有比赛就不发");
+        assert_eq!(briefing(&[], &[g("scheduled", "09:00", 0, 0)]), None, "昨天没打完的不算战报");
+        let (title, body) = briefing(&[g("scheduled", "08:30", 0, 0), g("in_progress", "", 50, 47)], &[g("finished", "", 108, 105)]).unwrap();
+        assert_eq!(title, "🏀 今日赛程 · 2 场");
+        assert_eq!(body, "今日赛程：\n08:30 鹈鹕 @ 猛龙\n进行中 鹈鹕 47-50 猛龙\n\n昨日战报：\n鹈鹕 105-108 猛龙");
+        let (title, body) = briefing(&[], &[g("finished", "", 108, 105)]).unwrap();
+        assert_eq!((title.as_str(), body.as_str()), ("🏀 昨日战报", "昨日战报：\n鹈鹕 105-108 猛龙"));
+        assert_eq!((streak("W5"), streak("L11"), streak("")), (('W', 5), ('L', 11), (' ', 0)));
+    }
+
+    #[test]
+    fn christmas_notices_follow_the_calendar() {
+        let y = 2026;
+        let (eve, day, later, far) = (days_from_civil(y, 12, 24), days_from_civil(y, 12, 25), days_from_civil(y, 12, 27), days_from_civil(y, 11, 1));
+        assert_eq!(christmas_step(eve, "14:59"), None, "前一天 15:00 之前先不发");
+        assert_eq!(christmas_step(eve, "15:00"), Some(Xmas::Eve));
+        assert_eq!(christmas_step(day, "01:00"), Some(Xmas::Day));
+        assert_eq!(christmas_step(days_from_civil(y, 12, 26), "09:00"), Some(Xmas::Results));
+        assert_eq!(christmas_step(later, "09:00"), Some(Xmas::Results), "之后的比赛日可能不紧接着");
+        assert_eq!(christmas_step(days_from_civil(y, 12, 31), "09:00"), None);
+        assert_eq!(christmas_step(far, "09:00"), None);
+        let games = [
+            Game { start: "01:00".into(), away: "马刺".into(), home: "尼克斯".into(), away_score: 95, home_score: 108, status: "finished".into(), ..Default::default() },
+            Game { start: "03:30".into(), away: "热火".into(), home: "凯尔特人".into(), ..Default::default() },
+        ];
+        assert_eq!(christmas_notice(Xmas::Eve, &games), Some(("🎄 明日圣诞大战 · 2 场".to_string(), "01:00 马刺 @ 尼克斯\n03:30 热火 @ 凯尔特人".to_string())));
+        assert_eq!(christmas_notice(Xmas::Day, &games).unwrap().0, "🎄 今日圣诞大战 · 2 场");
+        assert_eq!(christmas_notice(Xmas::Results, &games).unwrap(), ("🎄 圣诞大战战报".to_string(), "马刺 95-108 尼克斯\n热火 0-0 凯尔特人".to_string()));
+        assert_eq!(christmas_notice(Xmas::Day, &[]), None);
     }
 
     #[test]

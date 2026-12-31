@@ -1102,6 +1102,20 @@
     else setStatus('没找到这场比赛，请手动刷新比分', true);
   }
 
+  // 评分引导：分享成功后顺带提一句，最多 3 次，点过就不再提。
+  // OpenIDEA 里评分要到插件的设置页，没有能直接跳过去的地址，所以这里链到项目主页
+  function ratingNudge() {
+    if (state.prefs.ratingClicked || (state.prefs.ratingPrompts || 0) >= 3) return;
+    savePref('ratingPrompts', (state.prefs.ratingPrompts || 0) + 1);
+    const link = el('button', 'link small', '觉得好用？去 GitHub 给项目点个星 ⭐');
+    link.addEventListener('click', () => {
+      link.remove();
+      savePref('ratingClicked', true);
+      rpc('open-url', { url: HOME }).catch(() => {});
+    });
+    $('#shareNote').append(' ', link);
+  }
+
   function bind() {
     document.querySelectorAll('.tab').forEach((button) => button.addEventListener('click', () => showTab(button.dataset.tab)));
     $('#prev').addEventListener('click', () => { state.offset -= 1; loadScores(); });
@@ -1132,6 +1146,7 @@
         const blob = await new Promise((resolve) => $('#shareCanvas').toBlob(resolve, 'image/png'));
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         note.textContent = '已复制，可以直接粘贴到微信、QQ 或微博。';
+        ratingNudge();
       } catch (e) {
         note.textContent = `复制失败（${e.message}）。可以点「保存图片」，或在图片上点右键另存为。`;
         note.classList.add('err');

@@ -43,7 +43,7 @@ fn notify_on() -> bool {
 }
 
 /// 网页可以修改的选项（关注球队和通知开关各有自己的存储项）
-const PREF_KEYS: &[&str] = &["onboarded", "shareTheme", "watermark", "scheduleFollowOnly"];
+const PREF_KEYS: &[&str] = &["onboarded", "shareTheme", "watermark", "scheduleFollowOnly", "ratingPrompts", "ratingClicked"];
 
 fn prefs() -> Value {
     host::storage::get("prefs").ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_else(|| json!({}))
@@ -252,6 +252,118 @@ impl Nba {
             host::cancel_schedule(POLL);
         }
     }
+
+    // ---------------- 每日提醒 ----------------
+
+    /// 每分钟唤醒时调用：圣诞大战提醒面向所有用户，晨间简报和连胜里程碑只给关注了球队的用户
+    fn daily(&mut self) {
+        self.daily_at(
+            data::eastern_date_of_local(local_today(self.tz_min), self.tz_min),
+            &data::local_hm(now_secs(), self.tz_min),
+            &data::ymd(local_today(self.tz_min)),
+        );
+    }
+
+    /// `et_days` 今天的美东日期，`local_hm` 用户当地时刻，`today` 用户的本地日期（发过的标记按它记）。
+    /// 每种提醒每天只发一次；取数失败不记标记，下一次唤醒重试
+    fn daily_at(&mut self, et_days: i64, local_hm: &str, today: &str) {
+        if !notify_on() {
+            return;
+        }
+        // 要联网，可能超过单次调用 5 秒的预算
+        let _task = host::begin_task("NBA Live Score：每日提醒", false);
+        if sent("xmas") != today {
+            self.christmas(et_days, local_hm, today);
+        }
+        if !followed().is_empty() && sent("briefing") != today {
+            self.briefing(et_days, today);
+        }
+    }
+
+    /// 圣诞大战的三步提醒。发过了、或者今天确实不该发，就记下今天不再看；
+    /// 只有「前一天还没到 15:00」和「取数失败」留到下一次唤醒再试
+    fn christmas(&mut self, et_days: i64, local_hm: &str, today: &str) {
+        let (year, month, day) = data::civil_from_days(et_days);
+        let step = match data::christmas_step(et_days, local_hm) {
+            Some(step) => step,
+            // 前一天还没到 15:00：今天不算发过，到点了再试
+            None if (month, day) == (12, 24) => return,
+            None => return mark_sent("xmas", today),
+        };
+        let tz_min = self.tz_min;
+        let games_on = |days: i64| data::scoreboard(days, tz_min);
+        // 前两步用的是圣诞大战当天（美东 12 月 25 日）的比赛；「战报」要等之后第一个有比赛的日子
+        let christmas_day = data::days_from_civil(year, 12, 25);
+        let notice = match step {
+            data::Xmas::Eve => games_on(et_days + 1).map(|g| data::christmas_notice(step, &g)),
+            data::Xmas::Day => games_on(et_days).map(|g| data::christmas_notice(step, &g)),
+            data::Xmas::Results => games_on(et_days).and_then(|today_games| {
+                // 今天没有比赛（休赛）：今天不发，明天再看
+                if today_games.is_empty() { Ok(None) } else { games_on(christmas_day).map(|g| data::christmas_notice(step, &g)) }
+            }),
+        };
+        let notice = match notice {
+            Ok(notice) => notice,
+            Err(_) => return,
+        };
+        mark_sent("xmas", today);
+        if let Some((title, body)) = notice {
+            note(&title, &body);
+        }
+    }
+
+    /// 关注球队的晨间简报（今日赛程 + 昨日战报），顺带看连胜 / 连败有没有到 5 场
+    fn briefing(&mut self, et_days: i64, today: &str) {
+        let teams = followed();
+        let (Ok(today_games), Ok(yesterday)) = (data::scoreboard(et_days, self.tz_min), data::scoreboard(et_days - 1, self.tz_min)) else {
+            return;
+        };
+        let mine = |games: &[Game]| games.iter().filter(|g| teams.contains(&g.home) || teams.contains(&g.away)).cloned().collect::<Vec<_>>();
+        mark_sent("briefing", today);
+        if let Some((title, body)) = data::briefing(&mine(&today_games), &mine(&yesterday)) {
+            note(&title, &body);
+        }
+        // 排名取不到不影响简报，明天再看连胜
+        if let Ok((east, west, _)) = data::standings_board() {
+            announce_streaks(&east, &west, &teams);
+        }
+    }
+}
+
+/// 「今天已经发过」的标记：存的是本地日期，没发过是空串
+fn sent(key: &str) -> String {
+    host::storage::get(key).ok().flatten().unwrap_or_default()
+}
+
+fn mark_sent(key: &str, today: &str) {
+    let _ = host::storage::set(key, today);
+}
+
+/// 发一条不带按钮的通知
+fn note(title: &str, body: &str) {
+    let _ = host::notify_with_actions(NotificationLevel::Info, title, body, &[]);
+}
+
+/// 关注球队连胜 / 连败到 5 场时提醒一次；同一段连势不重复提醒（每队存一个方向标记，连势断了就清掉）
+fn announce_streaks(east: &[data::Standing], west: &[data::Standing], teams: &[String]) {
+    for t in east.iter().chain(west) {
+        if !teams.iter().any(|x| x == &t.name) {
+            continue;
+        }
+        let (dir, len) = data::streak(&t.streak);
+        let key = format!("streak:{}", t.abbr);
+        let previous = sent(&key);
+        if len < 5 || (dir != 'W' && dir != 'L') {
+            let _ = host::storage::delete(&key);
+            continue;
+        }
+        if previous == dir.to_string() {
+            continue;
+        }
+        let word = if dir == 'W' { "连胜" } else { "连败" };
+        note(&format!("🔥 {} {} {}", t.name, len, word), &format!("{}目前已是 {} {}，战绩 {} 胜 {} 负。", t.name, len, word, t.wins, t.losses));
+        let _ = host::storage::set(&key, &dir.to_string());
+    }
 }
 
 /// 首次见到的比赛按当前状态预填已通知项，避免打开 IDE 就补发一串旧状态
@@ -377,6 +489,9 @@ impl Plugin for Nba {
     }
 
     fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+        if events.iter().any(|e| matches!(e, Event::Scheduled)) {
+            self.daily();
+        }
         if events.iter().any(|e| matches!(e, Event::Scheduled | Event::Timer(_))) {
             self.poll_followed();
         }
@@ -520,6 +635,9 @@ mod tests {
             EMPTY.into(), sina_game("closed", 4, 108, 105),   // 没有变化，不再通知
         ]);
         host::storage::set("followed", r#"["猛龙"]"#).unwrap();
+        // 每日提醒另有专门的测试：这里先记成今天发过，免得它抢走按顺序准备的应答
+        mark_sent("xmas", &data::ymd(local_today(480)));
+        mark_sent("briefing", &data::ymd(local_today(480)));
         let mut plugin = Nba { tz_min: 480, ..Default::default() };
 
         let titles = || host.notifications_with_actions().iter().map(|n| n.notification.title.clone()).collect::<Vec<_>>();
@@ -552,8 +670,117 @@ mod tests {
     #[test]
     fn poll_without_followed_teams_makes_no_request() {
         let host = MockHost::install().with_capabilities(&["storage", "net:slamdunk.sports.sina.com.cn"]);
+        mark_sent("xmas", &data::ymd(local_today(480))); // 圣诞提醒面向所有用户，这里先记成发过
         Nba { tz_min: 480, ..Default::default() }.handle_events(&[Event::Scheduled], &host.invocation());
         assert_eq!(host.fetches(), 0);
+    }
+
+    /// 到目前为止发过的通知：(标题, 正文)
+    fn notes(host: &MockHost) -> Vec<(String, String)> {
+        host.notifications_with_actions().iter().map(|n| (n.notification.title.clone(), n.notification.body.clone())).collect()
+    }
+
+    #[test]
+    fn daily_briefing_is_sent_once_a_day() {
+        let host = MockHost::install().with_capabilities(&["storage", "net:*.qiumibao.com", "net:slamdunk.sports.sina.com.cn", "net:site.web.api.espn.com"]);
+        let nov = data::days_from_civil(2026, 11, 1);
+        // 简报取今天和昨天两天的赛程：每天向新浪、直播吧各请求两天（第二天才给比赛），然后取排名看连胜
+        let answers = || vec![
+            EMPTY.into(), sina_game("", 0, 0, 0), EMPTY.into(), EMPTY.into(),
+            EMPTY.into(), sina_game("closed", 4, 108, 105), EMPTY.into(), EMPTY.into(),
+            r#"{"season":{"displayName":"2026-27"},"children":[]}"#.into(),
+        ];
+        answer_with(&host, answers());
+        host::storage::set("followed", r#"["猛龙"]"#).unwrap();
+        let mut plugin = Nba { tz_min: 480, ..Default::default() };
+
+        plugin.daily_at(nov, "09:00", "2026-11-01");
+        assert_eq!(notes(&host), vec![("🏀 今日赛程 · 1 场".to_string(), "今日赛程：\n08:30 鹈鹕 @ 猛龙\n\n昨日战报：\n鹈鹕 105-108 猛龙".to_string())]);
+        // 自己登记了应答函数时，请求数要看 requests（fetches 只统计默认应答的请求）
+        assert_eq!(host.requests().len(), 9);
+
+        // 同一天再唤醒：不再请求，也不再发
+        plugin.daily_at(nov, "10:00", "2026-11-01");
+        assert_eq!((host.requests().len(), notes(&host).len()), (9, 1));
+
+        // 第二天再发一次
+        answer_with(&host, answers());
+        plugin.daily_at(nov + 1, "09:00", "2026-11-02");
+        assert_eq!(notes(&host).len(), 2);
+    }
+
+    #[test]
+    fn daily_notice_retries_after_a_failed_fetch() {
+        let host = MockHost::install().with_capabilities(&["storage", "net:slamdunk.sports.sina.com.cn"]);
+        let mut plugin = Nba { tz_min: 480, ..Default::default() };
+        // 圣诞大战当天断网：发不出去，也不能记成发过
+        host.on_fetch(|_| Err(Error::Failed("断网".into())));
+        plugin.daily_at(data::days_from_civil(2026, 12, 25), "09:00", "2026-12-25");
+        assert!(notes(&host).is_empty());
+        assert_eq!(sent("xmas"), "");
+        // 网络恢复后，下一次唤醒补发
+        answer_with(&host, vec![EMPTY.into(), sina_game("", 0, 0, 0)]);
+        plugin.daily_at(data::days_from_civil(2026, 12, 25), "09:01", "2026-12-25");
+        assert_eq!(notes(&host)[0].0, "🎄 今日圣诞大战 · 1 场");
+        assert_eq!(sent("xmas"), "2026-12-25");
+        // 关掉通知后什么都不发
+        host::storage::set("notify", "0").unwrap();
+        host::storage::set("xmas", "").unwrap();
+        plugin.daily_at(data::days_from_civil(2026, 12, 25), "09:02", "2026-12-25");
+        assert_eq!(notes(&host).len(), 1);
+    }
+
+    #[test]
+    fn christmas_notices_are_sent_in_three_steps() {
+        let host = MockHost::install().with_capabilities(&["storage", "net:*.qiumibao.com", "net:slamdunk.sports.sina.com.cn"]);
+        // 每次取某一天的赛程要请求 4 次（新浪、直播吧各两天），第二天才给比赛；
+        // 三步共取 4 次赛程，最后一次是圣诞大战当天的比分（已完赛）
+        let (scheduled, finished) = (sina_game("", 0, 0, 0), sina_game("closed", 4, 108, 105));
+        let mut bodies: Vec<String> = (0..6).flat_map(|_| [EMPTY.to_string(), scheduled.clone()]).collect();
+        bodies.extend((0..2).flat_map(|_| [EMPTY.to_string(), finished.clone()]));
+        answer_with(&host, bodies);
+        let mut plugin = Nba { tz_min: 480, ..Default::default() };
+        let eve = data::days_from_civil(2026, 12, 24);
+        let requests = || host.requests().len();
+
+        plugin.daily_at(eve, "14:00", "2026-12-24");
+        assert_eq!((requests(), notes(&host).len()), (0, 0), "还没到 15:00，先不发");
+        plugin.daily_at(eve, "15:00", "2026-12-24");
+        assert_eq!((notes(&host)[0].0.as_str(), notes(&host)[0].1.as_str()), ("🎄 明日圣诞大战 · 1 场", "08:30 鹈鹕 @ 猛龙"));
+        let sent_once = requests();
+        plugin.daily_at(eve, "16:00", "2026-12-24");
+        assert_eq!((requests(), notes(&host).len()), (sent_once, 1), "同一天只发一次");
+
+        plugin.daily_at(eve + 1, "09:00", "2026-12-25");
+        plugin.daily_at(eve + 2, "09:00", "2026-12-26");
+        assert_eq!(notes(&host).iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), ["🎄 明日圣诞大战 · 1 场", "🎄 今日圣诞大战 · 1 场", "🎄 圣诞大战战报"]);
+        assert_eq!(notes(&host)[2].1, "鹈鹕 105-108 猛龙");
+    }
+
+    #[test]
+    fn streak_of_five_is_announced_once_per_run() {
+        let host = MockHost::install().with_capabilities(&["storage", "net:*.qiumibao.com", "net:slamdunk.sports.sina.com.cn", "net:site.web.api.espn.com"]);
+        host::storage::set("followed", r#"["猛龙"]"#).unwrap();
+        let mut plugin = Nba { tz_min: 480, ..Default::default() };
+        let mut day = 0;
+        let mut wake = |plugin: &mut Nba, host: &MockHost, streak: &str| {
+            // 简报的两天都回「没有比赛」（每天 4 个请求），排名里猛龙的连胜是 `streak`
+            let board = format!(r#"{{"season":{{"displayName":"2026-27"}},"children":[{{"name":"Eastern Conference","standings":{{"entries":[{{"team":{{"abbreviation":"TOR"}},"stats":[{{"name":"streak","displayValue":"{streak}"}},{{"name":"wins","displayValue":"24"}},{{"name":"losses","displayValue":"8"}},{{"name":"playoffSeed","displayValue":"1"}},{{"name":"winPercent","value":0.75}}]}}]}}}}]}}"#);
+            answer_with(host, (0..8).map(|_| EMPTY.to_string()).chain([board]).collect());
+            day += 1;
+            let today = format!("2026-11-{day:02}");
+            let (y, m, d) = (2026, 11, day);
+            plugin.daily_at(data::days_from_civil(y, m, d), "09:00", &today);
+        };
+
+        wake(&mut plugin, &host, "W4");
+        assert!(notes(&host).is_empty(), "4 连胜还不提醒");
+        wake(&mut plugin, &host, "W5");
+        assert_eq!(notes(&host), vec![("🔥 猛龙 5 连胜".to_string(), "猛龙目前已是 5 连胜，战绩 24 胜 8 负。".to_string())]);
+        wake(&mut plugin, &host, "W6");
+        assert_eq!(notes(&host).len(), 1, "同一段连胜不重复提醒");
+        wake(&mut plugin, &host, "L5");
+        assert_eq!(notes(&host).iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), ["🔥 猛龙 5 连胜", "🔥 猛龙 5 连败"]);
     }
 
     #[test]
