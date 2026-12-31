@@ -93,6 +93,14 @@ table.stats tr.total td { font-weight: 700; border-top: 2px solid var(--openidea
 .lrow .team { font-size: .8em; color: var(--openidea-fg-muted, #888); }
 .lrow .val { font-weight: 700; font-variant-numeric: tabular-nums; }
 
+/* 资讯 */
+.nrow { padding: 7px 12px; border-bottom: 1px solid var(--openidea-border, #333); line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; }
+.nrow:hover { background: var(--openidea-bg-hover, rgba(255,255,255,.06)); }
+#article { padding: 6px 14px 16px; }
+#article h3 { margin: 6px 0 2px; font-size: 1.12em; line-height: 1.45; }
+#article .time { font-size: .85em; color: var(--openidea-fg-muted, #888); margin-bottom: 8px; }
+#article p { line-height: 1.75; margin: 8px 0; }
+
 /* 选队网格 / 设置页 / 休赛日预告 */
 #settingsBtn { padding: 2px 8px; }
 .grid { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }

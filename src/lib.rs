@@ -364,7 +364,7 @@ impl Views for Nba {
         };
         let (id, op) = (msg["id"].clone(), msg["op"].as_str().unwrap_or("").to_string());
         // 取数要联网，可能超过单次调用 5 秒的预算：开一个后台任务把上限提到 60 秒（纯设置的读写不开，免得状态栏闪一下）
-        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch" | "leaders");
+        let needs_network = matches!(op.as_str(), "scores" | "live" | "danmu" | "box" | "standings" | "watch" | "leaders" | "news" | "article");
         let _task = needs_network.then(|| host::begin_task("NBA Live Score", false));
         let reply: R = match op.as_str() {
             "hello" => self.hello(&msg),
@@ -373,6 +373,9 @@ impl Views for Nba {
             "watch" => self.watch(&msg),
             "qr" => Ok(json!({ "rows": data::qr_rows(HOME) })),
             "leaders" => data::season_leaders(data::season_year(local_today(self.tz_min))),
+            "news" => data::news(),
+            // 只取站内的文章路径，页面发来的链接先校验
+            "article" => data::article(data::news_path(&field(&msg, "url")).ok_or_else(|| failed("不是本站的文章链接"))?),
             "live" => self.live(&msg),
             "danmu" => self.danmu(&msg),
             "box" => self.boxscore(&msg),

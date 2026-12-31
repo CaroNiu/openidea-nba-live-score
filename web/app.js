@@ -71,6 +71,7 @@
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('on', p.id === name));
     if (name === 'standings') loadStandings(false);
     if (name === 'leaders') loadLeaders(false);
+    if (name === 'news') loadNews(false);
   };
   const isFollowed = (name) => state.followed.includes(name);
   const findGame = (id) => state.games.find((g) => g.id === id);
@@ -525,6 +526,72 @@
     }
   }
 
+  // ---------- 资讯 ----------
+  const NEWS_TTL_MS = 10 * 60 * 1000;
+  const newsState = { items: null, at: 0, current: null };
+
+  // 文章面板与列表二选一显示
+  function showArticlePanel(item) {
+    newsState.current = item || null;
+    $('#newsBody').classList.toggle('hidden', !!item);
+    $('#article').classList.toggle('hidden', !item);
+    $('#newsBack').classList.toggle('hidden', !item);
+    $('#newsOpen').classList.toggle('hidden', !item);
+    if (!item && newsState.items) $('#newsStatus').textContent = `直播吧 · 共 ${newsState.items.length} 条`;
+  }
+
+  function renderNews() {
+    const frag = document.createDocumentFragment();
+    let date = null;
+    newsState.items.forEach((item) => {
+      if (item.date !== date) {
+        date = item.date;
+        frag.append(el('div', 'zone', /^\d{4}-\d{2}-\d{2}$/.test(date) ? monthDay(date) : ''));
+      }
+      // 标题按纯文本显示，不解析里面的 HTML
+      const row = el('div', 'nrow', item.title);
+      row.addEventListener('click', () => openArticle(item));
+      frag.append(row);
+    });
+    $('#newsBody').replaceChildren(frag);
+  }
+
+  async function loadNews(force) {
+    if (!force && newsState.items && Date.now() - newsState.at < NEWS_TTL_MS) {
+      showArticlePanel(null);
+      return;
+    }
+    const status = $('#newsStatus');
+    status.classList.remove('err');
+    status.textContent = '加载中…';
+    try {
+      newsState.items = (await rpc('news')).items;
+      newsState.at = Date.now();
+      renderNews();
+      showArticlePanel(null);
+    } catch (e) {
+      $('#newsBody').replaceChildren(el('div', 'empty', '加载失败：' + e.message));
+      status.textContent = '加载失败';
+      status.classList.add('err');
+    }
+  }
+
+  async function openArticle(item) {
+    showArticlePanel(item);
+    const box = $('#article');
+    box.replaceChildren(el('div', 'empty', '加载中…'));
+    try {
+      const data = await rpc('article', { url: item.url });
+      box.replaceChildren();
+      box.append(el('h3', '', data.title || item.title), el('div', 'time', `直播吧 · ${data.time}`));
+      data.paragraphs.forEach((text) => box.append(el('p', '', text)));
+      // 网页没有网络，正文里的图片显示不了
+      if (data.images) box.append(el('p', 'muted small', `正文有 ${data.images} 张图片，点右上角「在浏览器中打开」查看。`));
+    } catch (e) {
+      box.replaceChildren(el('div', 'empty', '加载失败：' + e.message));
+    }
+  }
+
   // ---------- 直播 ----------
   async function openGame(game) {
     state.game = game;
@@ -782,6 +849,11 @@
       loadLeaders(false);
     }));
     $('#leadersRefresh').addEventListener('click', () => loadLeaders(true));
+    $('#newsRefresh').addEventListener('click', () => loadNews(true));
+    $('#newsBack').addEventListener('click', () => showArticlePanel(null));
+    $('#newsOpen').addEventListener('click', () => {
+      if (newsState.current) rpc('open-url', { url: newsState.current.url }).catch(() => {});
+    });
 
     const toggle = (button, flag, on, off) => button.addEventListener('click', async () => {
       state[flag] = !state[flag];

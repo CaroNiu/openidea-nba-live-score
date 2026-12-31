@@ -872,6 +872,119 @@ pub fn season_leaders(year: i64) -> Result<Value, Error> {
     Ok(json!({ "season": format!("{year}-{}", &format!("{:04}", year + 1)[2..]), "source": "直播吧", "cats": cats }))
 }
 
+// ---------------- 资讯（直播吧） ----------------
+
+/// 资讯列表与文章都在这个目录下。页面上的链接写的是 `//m.zhibo8.cc/…`（会跳到 http），
+/// 同一个页面在 `m.zhibo8.com` 上可以直接用 HTTPS 访问
+const NEWS_ORIGIN: &str = "https://m.zhibo8.com";
+const NEWS_DIR: &str = "/news/web/nba/";
+
+/// 去掉 HTML 标签并还原常见实体
+fn plain(html: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(ch),
+            _ => {}
+        }
+    }
+    // &amp; 放最后，免得把 &amp;lt; 还原成 <
+    text.trim()
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// 文章链接是不是 `/news/web/nba/yyyy-MM-dd/xxx.htm` 这种站内路径（页面发来的链接只接受这种）
+pub fn news_path(url: &str) -> Option<&str> {
+    let path = url.strip_prefix(NEWS_ORIGIN)?.strip_prefix(NEWS_DIR)?;
+    let date: String = path.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+    (date.len() == 10 && path[date.len()..].starts_with('/') && !path.contains("..")).then_some(path)
+}
+
+/// 资讯列表：`{date, url, title}`，按页面上出现的顺序（最新在前），按链接去重
+pub fn parse_news(html: &str) -> Vec<Value> {
+    const OPEN: &str = "<li class=\"lite\"><h2><a href=\"";
+    let (mut out, mut seen): (Vec<Value>, Vec<String>) = (Vec::new(), Vec::new());
+    let mut rest = html;
+    while let Some(at) = rest.find(OPEN) {
+        let start = at + OPEN.len();
+        let Some(end) = rest[start..].find('"').map(|e| start + e) else { break };
+        let Some(text_start) = rest[end..].find('>').map(|e| end + e + 1) else { break };
+        let Some(text_end) = rest[text_start..].find("</a>").map(|e| text_start + e) else { break };
+        let (href, title) = (&rest[start..end], plain(&rest[text_start..text_end]));
+        rest = &rest[text_end..];
+        let url = format!("{NEWS_ORIGIN}{NEWS_DIR}{}", href.split(NEWS_DIR).nth(1).unwrap_or(""));
+        let Some(path) = news_path(&url) else { continue };
+        if seen.iter().all(|u| u != &url) {
+            seen.push(url.clone());
+            out.push(json!({ "date": &path[..10], "url": url, "title": title }));
+        }
+    }
+    out
+}
+
+/// 文章：标题、发布时间、正文段落。图片取不到（网页没有网络），只返回数量
+pub fn parse_article(html: &str) -> Result<Value, Error> {
+    const H1: &str = "<h1 class=\"title\">";
+    const TIME: &str = "media-time\">";
+    let title = html.find(H1).and_then(|i| html[i + H1.len()..].find("</h1>").map(|e| plain(&html[i + H1.len()..i + H1.len() + e]))).unwrap_or_default();
+    // 正文在发布时间之后、页面脚本（#app）之前
+    let body_start = html.find("media-time").unwrap_or(0);
+    let body_end = html[body_start..].find("id=\"app\"").map_or(html.len(), |e| body_start + e);
+    let body = &html[body_start..body_end];
+    let time = body.find(TIME).and_then(|i| body[i + TIME.len()..].find('<').map(|e| body[i + TIME.len()..i + TIME.len() + e].trim().to_string())).unwrap_or_default();
+    let mut paragraphs = Vec::new();
+    let mut rest = body;
+    while let Some(at) = rest.find("<p").filter(|i| rest[i + 2..].starts_with(['>', ' '])) {
+        let Some(tag_end) = rest[at..].find('>').map(|e| at + e) else { break };
+        let text_end = rest[tag_end..].find("</p>").map_or(rest.len(), |e| tag_end + e);
+        let text = plain(&rest[tag_end + 1..text_end]);
+        if !text.is_empty() {
+            paragraphs.push(text);
+        }
+        rest = &rest[text_end..];
+    }
+    if paragraphs.is_empty() {
+        return Err(Error::Failed("文章正文解析为空".into()));
+    }
+    Ok(json!({ "title": title, "time": time, "paragraphs": paragraphs, "images": image_tags(body) }))
+}
+
+/// 正文里的图片块数量：只数带图片地址的 `img_wrap` 标签，样式表里的同名样式规则不算
+fn image_tags(html: &str) -> usize {
+    let mut count = 0;
+    let mut rest = html;
+    while let Some(i) = rest.find('<') {
+        let Some(j) = rest[i..].find('>').map(|e| i + e) else { break };
+        if rest[i..j].contains("img_wrap") && rest[i..j].contains("data=\"") {
+            count += 1;
+        }
+        rest = &rest[j..];
+    }
+    count
+}
+
+/// 资讯列表
+pub fn news() -> Result<Value, Error> {
+    let items = parse_news(&get(&format!("{NEWS_ORIGIN}{NEWS_DIR}"), NEWS_ORIGIN)?);
+    if items.is_empty() {
+        return Err(Error::Failed("直播吧：资讯列表解析为空".into()));
+    }
+    Ok(json!({ "items": items }))
+}
+
+/// 一篇文章；`path` 是 `news_path` 校验过的站内路径
+pub fn article(path: &str) -> Result<Value, Error> {
+    parse_article(&get(&format!("{NEWS_ORIGIN}{NEWS_DIR}{path}"), NEWS_ORIGIN)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -982,6 +1095,8 @@ mod tests {
             "watch": {"channel": homepage_channel(&fixture("zhibo8_home.html"), "2144177", "猛龙", "奇才")},
             "qr": {"rows": qr_rows("https://github.com/CaroNiu/openidea-nba-live-score")},
             "leaders": {"season": "2026-27", "source": "直播吧", "cats": LEADER_CATS.iter().map(|(_, name)| json!({"name": name, "rows": parse_leaders(&fixture_json("zb_leaders.json"))})).collect::<Vec<_>>()},
+            "news": {"items": parse_news(&fixture("zb_news.html"))},
+            "article": parse_article(&fixture("zb_article.html")).unwrap(),
         });
         std::fs::write(path, out.to_string()).unwrap();
     }
@@ -1100,5 +1215,37 @@ mod tests {
         assert_eq!(season_year(days_from_civil(2026, 12, 30)), 2026);
         assert_eq!(season_year(days_from_civil(2026, 7, 1)), 2026);
         assert_eq!(season_year(days_from_civil(2027, 6, 30)), 2026);
+    }
+
+    #[test]
+    fn news_list_is_deduped_and_rewritten_to_https() {
+        // 重复贴一遍验证去重，再补一条带 &amp; 的和一条站外链接
+        let html = format!(
+            "{}{}<li class=\"lite\"><h2><a href=\"//m.zhibo8.cc/news/web/nba/2026-12-30/zzz.htm\">A &amp; B</a></h2></li>\
+             <li class=\"lite\"><h2><a href=\"https://evil.example/x.htm\">站外</a></h2></li>",
+            fixture("zb_news.html"),
+            fixture("zb_news.html"),
+        );
+        let items = parse_news(&html);
+        assert_eq!(items.len(), 5, "同一链接只留一条，站外链接不要");
+        assert_eq!(items[0]["url"], "https://m.zhibo8.com/news/web/nba/2026-12-31/6b35a6286226anative.htm");
+        assert_eq!(items[0]["date"], "2026-12-31");
+        assert_eq!((items[4]["date"].as_str(), items[4]["title"].as_str()), (Some("2026-12-30"), Some("A & B")));
+        // 只接受站内文章路径
+        assert_eq!(news_path("https://m.zhibo8.com/news/web/nba/2026-12-31/abc.htm"), Some("2026-12-31/abc.htm"));
+        assert_eq!(news_path("http://m.zhibo8.com/news/web/nba/2026-12-31/abc.htm"), None);
+        assert_eq!(news_path("https://m.zhibo8.com/news/web/nba/../x.htm"), None);
+        assert_eq!(news_path("https://evil.example/news/web/nba/2026-12-31/abc.htm"), None);
+    }
+
+    #[test]
+    fn article_extracts_title_time_and_paragraphs() {
+        let article = parse_article(&fixture("zb_article.html")).unwrap();
+        assert_eq!(article["title"], "还有一笔钱！追梦1年合同包含15%的交易保证金 约250万美元");
+        assert_eq!(article["time"], "2026-12-30 20:43:33");
+        assert_eq!(article["paragraphs"].as_array().unwrap().len(), 4);
+        assert_eq!(article["images"], 1);
+        assert!(parse_article("<html><body>什么都没有</body></html>").is_err(), "没有正文时报错");
+        assert_eq!(plain(" a &amp;lt; b <b>粗</b> "), "a &lt; b 粗");
     }
 }

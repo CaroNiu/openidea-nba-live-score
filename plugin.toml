@@ -24,6 +24,7 @@ required = [
     "net:site.web.api.espn.com",        # ESPN 东西部排名
     "net:site.api.espn.com",            # ESPN 备用域名
     "net:www.zhibo8.com",               # 直播吧首页赛程里的转播频道标注
+    "net:m.zhibo8.com",                 # 直播吧 NBA 资讯列表与文章正文
 ]
 optional = ["clipboard"]
 
@@ -35,6 +36,7 @@ optional = ["clipboard"]
 "net:site.web.api.espn.com" = "拉取 ESPN 的东西部排名。"
 "net:site.api.espn.com" = "ESPN 的备用域名，主域名不可达时使用。"
 "net:www.zhibo8.com" = "读取直播吧首页的赛程，查看每场比赛由哪家官方平台转播。只读取频道标注，不访问任何直播流。"
+"net:m.zhibo8.com" = "读取直播吧的 NBA 资讯列表和文章正文（只读正文，不涉及评论）。"
 "clipboard" = "把生成的比分分享图复制到剪贴板。"
 
 [[contributes.commands]]
