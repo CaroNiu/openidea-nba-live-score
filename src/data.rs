@@ -831,6 +831,47 @@ pub fn qr_rows(text: &str) -> Vec<String> {
         .collect()
 }
 
+// ---------------- 数据王（直播吧） ----------------
+
+/// 赛季数据王的五个类目：接口的 `type` 参数与展示名
+const LEADER_CATS: &[(&str, &str)] = &[("得分", "场均得分"), ("篮板", "场均篮板"), ("助攻", "场均助攻"), ("抢断", "场均抢断"), ("盖帽", "场均盖帽")];
+
+/// 赛季年：休赛期 7 月起算新赛季（2026 年 7 月起是 2026-27 赛季，记作 2026）
+pub fn season_year(local_days: i64) -> i64 {
+    let (y, m, _) = civil_from_days(local_days);
+    if m >= 7 { y } else { y - 1 }
+}
+
+/// 把文本编进 URL 的查询串（非 ASCII 字符按 UTF-8 逐字节转成 %XX）
+fn urlencode(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// 解析赛季榜一个类目的响应：取前 10 名
+pub fn parse_leaders(body: &Value) -> Vec<Value> {
+    body["data"][0]["list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(10)
+        .map(|r| json!({ "rank": s(r, "排名"), "name": s(r, "球员"), "team": s(r, "球队"), "value": s(r, "场均"), "pid": s(r, "playerId") }))
+        .collect()
+}
+
+/// 赛季数据王：五个类目各请求一次。`year` 是赛季年（见 `season_year`）
+pub fn season_leaders(year: i64) -> Result<Value, Error> {
+    let mut cats = Vec::new();
+    for (kind, name) in LEADER_CATS {
+        let url = format!(
+            "https://stats.qiumibao.com/shuju/public/index.php?_url=/data/index&year={year}&type={}&tab={}&league_id=924&league=NBA&_platform=web&_env=pc",
+            urlencode(kind),
+            urlencode("球员榜"),
+        );
+        cats.push(json!({ "name": name, "rows": parse_leaders(&get_json(&url, "https://data.zhibo8.cc/pc_main_data/")?) }));
+    }
+    Ok(json!({ "season": format!("{year}-{}", &format!("{:04}", year + 1)[2..]), "source": "直播吧", "cats": cats }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -940,6 +981,7 @@ mod tests {
             "standings": {"season": "2026-27", "east": east, "west": west},
             "watch": {"channel": homepage_channel(&fixture("zhibo8_home.html"), "2144177", "猛龙", "奇才")},
             "qr": {"rows": qr_rows("https://github.com/CaroNiu/openidea-nba-live-score")},
+            "leaders": {"season": "2026-27", "source": "直播吧", "cats": LEADER_CATS.iter().map(|(_, name)| json!({"name": name, "rows": parse_leaders(&fixture_json("zb_leaders.json"))})).collect::<Vec<_>>()},
         });
         std::fs::write(path, out.to_string()).unwrap();
     }
@@ -1045,5 +1087,18 @@ mod tests {
         assert!(rows.len() >= 21, "版本 1 的二维码是 21×21，网址更长时更大");
         assert!(rows.iter().all(|r| r.len() == rows.len()), "每行长度等于行数");
         assert!(rows.iter().any(|r| r.contains('#')));
+    }
+
+    #[test]
+    fn season_leaders_take_the_top_rows_and_know_the_season_year() {
+        let rows = parse_leaders(&fixture_json("zb_leaders.json"));
+        assert_eq!(rows.len(), 4);
+        assert_eq!((rows[0]["rank"].as_str(), rows[0]["name"].as_str(), rows[0]["team"].as_str(), rows[0]["value"].as_str()), (Some("1"), Some("东契奇"), Some("湖人"), Some("36.2")));
+        assert_eq!(urlencode("得分"), "%E5%BE%97%E5%88%86");
+        assert_eq!(urlencode("a-b_~. c"), "a-b_~.%20c");
+        // 7 月起算新赛季
+        assert_eq!(season_year(days_from_civil(2026, 12, 30)), 2026);
+        assert_eq!(season_year(days_from_civil(2026, 7, 1)), 2026);
+        assert_eq!(season_year(days_from_civil(2027, 6, 30)), 2026);
     }
 }

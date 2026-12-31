@@ -10,6 +10,7 @@
     <nav class="tabs">
       <button class="tab on" data-tab="scores">比分</button>
       <button class="tab" data-tab="standings">排名</button>
+      <button class="tab" data-tab="leaders">数据王</button>
       <button class="tab" data-tab="live">直播</button>
     </nav>
     <span id="status" class="status"></span>
@@ -42,6 +43,19 @@
       <button id="standingsRefresh">刷新</button>
     </div>
     <div id="standingsBody" class="pane"></div>
+  </section>
+
+  <section id="leaders" class="panel">
+    <div class="toolbar">
+      <div class="tabs">
+        <button class="subtab on" data-leaders="season">赛季榜</button>
+        <button class="subtab" data-leaders="today">今日榜</button>
+      </div>
+      <span id="leadersStatus" class="status"></span>
+      <span class="grow"></span>
+      <button id="leadersRefresh">刷新</button>
+    </div>
+    <div id="leadersBody" class="pane"></div>
   </section>
 
   <section id="scores" class="panel on">

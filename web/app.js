@@ -70,6 +70,7 @@
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('on', p.id === name));
     if (name === 'standings') loadStandings(false);
+    if (name === 'leaders') loadLeaders(false);
   };
   const isFollowed = (name) => state.followed.includes(name);
   const findGame = (id) => state.games.find((g) => g.id === id);
@@ -454,6 +455,76 @@
     }
   }
 
+  // ---------- 数据王 ----------
+  // 赛季榜半天内的变化可以忽略；今日榜跟着比分页当前显示的日期走
+  const leadersState = { kind: 'season', season: null, at: 0, today: null, todayEt: '' };
+
+  function renderLeaders(cats, note) {
+    const status = $('#leadersStatus');
+    status.classList.remove('err');
+    status.textContent = note;
+    const body = $('#leadersBody');
+    body.replaceChildren();
+    cats.forEach(([name, rows]) => {
+      const block = el('div', 'cat');
+      block.append(el('h4', '', name));
+      if (!rows.length) block.append(el('div', 'muted small', '暂无数据'));
+      rows.forEach((r) => {
+        const rank = Number(r.rank) || 0;
+        const row = el('div', 'lrow');
+        row.append(
+          el('span', 'rank' + (rank <= 3 ? ` top${rank}` : ''), r.rank),
+          el('span', 'name', r.name),
+          el('span', 'team', r.team || ''),
+          el('span', 'val', r.value),
+        );
+        block.append(row);
+      });
+      body.append(block);
+    });
+  }
+
+  // 今日榜：对比分页当天每场已开赛的比赛取技术统计，跨场排出得分、篮板、助攻前三类的佼佼者
+  async function todayLeaders() {
+    const games = state.games.filter((g) => g.status !== 'scheduled');
+    const boxes = (await Promise.all(games.map((g) => rpc('box', ref(g)).catch(() => null)))).filter(Boolean);
+    const pool = [];
+    boxes.forEach((box) => ['awayStats', 'homeStats'].forEach((side) => {
+      const team = box[side === 'awayStats' ? 'away' : 'home'].name;
+      box[side].players.forEach((p) => pool.push({ name: p[0], team, pts: Number(p[18]) || 0, reb: Number(p[11]) || 0, ast: Number(p[12]) || 0 }));
+    }));
+    const top = (key) => pool.filter((p) => p[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 10)
+      .map((p, i) => ({ rank: String(i + 1), name: p.name, team: p.team, value: String(p[key]) }));
+    return [['得分', top('pts')], ['篮板', top('reb')], ['助攻', top('ast')]];
+  }
+
+  async function loadLeaders(force) {
+    const status = $('#leadersStatus');
+    status.classList.remove('err');
+    try {
+      if (leadersState.kind === 'season') {
+        if (force || !leadersState.season || Date.now() - leadersState.at > STANDINGS_TTL_MS) {
+          status.textContent = '加载中…';
+          leadersState.season = await rpc('leaders');
+          leadersState.at = Date.now();
+        }
+        const data = leadersState.season;
+        renderLeaders(data.cats.map((c) => [c.name, c.rows]), `${data.season} 赛季 · ${data.source}`);
+      } else {
+        if (force || leadersState.todayEt !== state.et) {
+          status.textContent = '加载中…';
+          leadersState.today = await todayLeaders();
+          leadersState.todayEt = state.et;
+        }
+        renderLeaders(leadersState.today, `${state.et} · 直播吧`);
+      }
+    } catch (e) {
+      $('#leadersBody').replaceChildren(el('div', 'empty', '加载失败：' + e.message));
+      status.textContent = '加载失败';
+      status.classList.add('err');
+    }
+  }
+
   // ---------- 直播 ----------
   async function openGame(game) {
     state.game = game;
@@ -699,12 +770,18 @@
       link.href = $('#shareCanvas').toDataURL('image/png');
       link.click();
     });
-    document.querySelectorAll('.subtab').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#standings .subtab').forEach((b) => b.addEventListener('click', () => {
       standings.conf = b.dataset.conf;
-      document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('on', x === b));
+      document.querySelectorAll('#standings .subtab').forEach((x) => x.classList.toggle('on', x === b));
       renderStandings();
     }));
     $('#standingsRefresh').addEventListener('click', () => loadStandings(true));
+    document.querySelectorAll('#leaders .subtab').forEach((b) => b.addEventListener('click', () => {
+      leadersState.kind = b.dataset.leaders;
+      document.querySelectorAll('#leaders .subtab').forEach((x) => x.classList.toggle('on', x === b));
+      loadLeaders(false);
+    }));
+    $('#leadersRefresh').addEventListener('click', () => loadLeaders(true));
 
     const toggle = (button, flag, on, off) => button.addEventListener('click', async () => {
       state[flag] = !state[flag];

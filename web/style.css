@@ -80,6 +80,19 @@ table.stats tr.total td { font-weight: 700; border-top: 2px solid var(--openidea
 .streak.w { color: var(--openidea-success, #57ab5a); }
 .streak.l { color: var(--openidea-danger, #e5534b); }
 
+/* 数据王 */
+#leadersBody { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 18px; align-content: start; padding: 0 10px 10px; }
+.cat h4 { margin: 8px 0 4px; font-size: 1em; }
+.lrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; align-items: baseline; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--openidea-border, #333); }
+.lrow .rank { color: var(--openidea-fg-muted, #888); font-size: .85em; font-variant-numeric: tabular-nums; }
+.lrow .rank.top1, .lrow .rank.top2, .lrow .rank.top3 { font-weight: 700; }
+.lrow .rank.top1 { color: #e03a3e; }
+.lrow .rank.top2 { color: #f39c12; }
+.lrow .rank.top3 { color: #f1c40f; }
+.lrow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow .team { font-size: .8em; color: var(--openidea-fg-muted, #888); }
+.lrow .val { font-weight: 700; font-variant-numeric: tabular-nums; }
+
 /* 选队网格 / 设置页 / 休赛日预告 */
 #settingsBtn { padding: 2px 8px; }
 .grid { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
