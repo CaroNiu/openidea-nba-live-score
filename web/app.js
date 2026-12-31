@@ -277,6 +277,7 @@
   const CANVAS_FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
   let qrRows = null;
   let shareGame = null;
+  let shareRecap = null;
 
   const isChristmas = (game) => game.et.endsWith('-12-25');
 
@@ -318,9 +319,134 @@
     });
   }
 
-  function drawShare(canvas, game) {
+  // 按像素宽度折行：标点不放行首
+  const NO_LINE_START = '，。、；：！？）》」』”’%…';
+  function wrapText(ctx, text, maxWidth) {
+    const lines = [];
+    let line = '';
+    for (const ch of text) {
+      if (line && ctx.measureText(line + ch).width > maxWidth && !NO_LINE_START.includes(ch)) {
+        lines.push(line);
+        line = ch;
+      } else {
+        line += ch;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  // 战报卡：比分区下方加一块战报面板，画布高度随内容增长。
+  // 先量出各行文字和总高度（量字宽不受画布尺寸影响），再按这个高度建画布
+  const RECAP = { x: 48, pad: 28, top: 420, footer: 130 };
+  function layoutRecap(ctx, recap, W) {
+    const { x, pad, top } = RECAP;
+    const innerW = W - 2 * (x + pad);
+    const out = { title: [], paras: [], teams: [] };
+    let y = top + pad + 34 + 18;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.font = `bold 34px ${CANVAS_FONT}`;
+    out.title = wrapText(ctx, recap.title, innerW).slice(0, 2);
+    y += out.title.length * 49 + 16;
+    let budget = 12; // 叙述最多 12 行，超出的截断
+    ctx.font = `24px ${CANVAS_FONT}`;
+    recap.paragraphs.forEach((paragraph, i) => {
+      if (budget <= 0) return;
+      const lines = wrapText(ctx, paragraph, innerW);
+      const used = lines.slice(0, budget);
+      if (used.length < lines.length) used[used.length - 1] += '…';
+      out.paras.push(used);
+      budget -= used.length;
+      y += used.length * 37 + (i < recap.paragraphs.length - 1 || recap.teams.length ? 10 : 0);
+    });
+    if (recap.teams.length) {
+      y += 6 + 28;
+      recap.teams.forEach((team, i) => {
+        const rows = [[]];
+        let cx = x + pad;
+        team.players.forEach((p) => {
+          const text = `${p.name} ${p.stat}`;
+          ctx.font = `${p.top ? 'bold 23px' : '22px'} ${CANVAS_FONT}`;
+          const width = ctx.measureText(text).width + 22;
+          if (cx + width > x + pad + innerW && rows[rows.length - 1].length) {
+            rows.push([]);
+            cx = x + pad;
+          }
+          rows[rows.length - 1].push({ text, top: p.top, x: cx });
+          cx += width;
+        });
+        out.teams.push({ label: team.record ? `${team.name}（${team.record}）` : team.name, rows });
+        y += 40 + rows.length * 34 + (i < recap.teams.length - 1 ? 14 : 0);
+      });
+    }
+    out.height = y + pad + RECAP.footer;
+    return out;
+  }
+
+  function drawRecap(ctx, recap, layout, W) {
+    const { x, pad, top } = RECAP;
+    pathRound(ctx, x, top, W - 2 * x, layout.height - RECAP.footer - top, 20);
+    ctx.fillStyle = 'rgba(255,255,255,.1)';
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let y = top + pad;
+    ctx.font = `bold 18px ${CANVAS_FONT}`;
+    const tagWidth = ctx.measureText('赛后战报').width + 36;
+    pathRound(ctx, x + pad, y, tagWidth, 34, 17);
+    ctx.fillStyle = 'rgba(255,255,255,.16)';
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.92)';
+    ctx.fillText('赛后战报', x + pad + 18, y + 6);
+    ctx.font = `16px ${CANVAS_FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    ctx.fillText(`${recap.source} · ${recap.time}`, x + pad + tagWidth + 14, y + 9);
+    y += 52;
+    ctx.font = `bold 34px ${CANVAS_FONT}`;
+    ctx.fillStyle = '#fff';
+    layout.title.forEach((line) => {
+      ctx.fillText(line, x + pad, y);
+      y += 49;
+    });
+    y += 16;
+    ctx.font = `24px ${CANVAS_FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,.93)';
+    layout.paras.forEach((lines, i) => {
+      lines.forEach((line) => {
+        ctx.fillText(line, x + pad, y);
+        y += 37;
+      });
+      y += i < layout.paras.length - 1 || layout.teams.length ? 10 : 0;
+    });
+    if (layout.teams.length) {
+      ctx.fillStyle = 'rgba(255,255,255,.2)';
+      ctx.fillRect(x + pad, y + 6, W - 2 * (x + pad), 1);
+      y += 34;
+      layout.teams.forEach((team, i) => {
+        ctx.font = `bold 26px ${CANVAS_FONT}`;
+        ctx.fillStyle = '#fff';
+        ctx.fillText(team.label, x + pad, y);
+        y += 40;
+        team.rows.forEach((row) => {
+          row.forEach((entry) => {
+            ctx.font = `${entry.top ? 'bold 23px' : '22px'} ${CANVAS_FONT}`;
+            ctx.fillStyle = entry.top ? '#FFD166' : 'rgba(255,255,255,.86)';
+            ctx.fillText(entry.text, entry.x, y + (entry.top ? 0 : 1));
+          });
+          y += 34;
+        });
+        y += i < layout.teams.length - 1 ? 14 : 0;
+      });
+    }
+  }
+
+  function drawShare(canvas, game, recap) {
     const ctx = canvas.getContext('2d');
-    const [W, H] = [canvas.width, canvas.height];
+    const W = canvas.width;
+    const layout = recap ? layoutRecap(ctx, recap, W) : null;
+    canvas.height = layout ? layout.height : 520; // 基础卡 520 高；带战报时随内容增长
+    const H = canvas.height;
     const [top, bottom] = SHARE_THEMES[isChristmas(game) ? 'christmas' : state.prefs.shareTheme || 'night'];
     const gradient = ctx.createLinearGradient(0, 0, 0, H);
     gradient.addColorStop(0, top);
@@ -374,10 +500,12 @@
     }
     ctx.fillText(watermark, 48, H - 28);
     drawQr(ctx, W - 118, H - 118, 100);
+    if (recap && layout) drawRecap(ctx, recap, layout, W);
   }
 
   async function openShare(game) {
     shareGame = game;
+    shareRecap = undefined;
     $('#shareTitle').textContent = `分享图：${game.away} vs ${game.home}`;
     $('#shareTheme').value = state.prefs.shareTheme || 'night';
     $('#shareWatermark').value = state.prefs.watermark || '';
@@ -386,7 +514,14 @@
     note.textContent = '';
     $('#share').classList.remove('hidden');
     if (!qrRows) qrRows = (await rpc('qr').catch(() => ({ rows: [] }))).rows || [];
-    drawShare($('#shareCanvas'), game);
+    // 比赛已结束：战报发布后分享图带上战报；取不到就只出终场比分卡
+    if (game.status === 'finished') {
+      note.textContent = '正在取战报…';
+      shareRecap = await rpc('recap', ref(game)).catch(() => null);
+      if (shareGame !== game) return;
+      note.textContent = shareRecap ? '' : '战报还没有发布，当前是终场比分卡；战报发布后重新生成即可带上';
+    }
+    drawShare($('#shareCanvas'), game, shareRecap);
   }
 
   async function savePref(key, value) {
@@ -844,11 +979,11 @@
     $('#share').addEventListener('click', (event) => { if (event.target === event.currentTarget) event.currentTarget.classList.add('hidden'); });
     $('#shareTheme').addEventListener('change', (event) => {
       savePref('shareTheme', event.target.value);
-      if (shareGame) drawShare($('#shareCanvas'), shareGame);
+      if (shareGame) drawShare($('#shareCanvas'), shareGame, shareRecap);
     });
     $('#shareWatermark').addEventListener('change', (event) => {
       savePref('watermark', event.target.value.trim());
-      if (shareGame) drawShare($('#shareCanvas'), shareGame);
+      if (shareGame) drawShare($('#shareCanvas'), shareGame, shareRecap);
     });
     $('#shareCopy').addEventListener('click', async () => {
       const note = $('#shareNote');
